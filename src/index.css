@@ -1,0 +1,31 @@
+@import url('https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&family=Bricolage+Grotesque:wght@600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  font-family: 'Inter', sans-serif;
+}
+
+.font-display { font-family: 'Nunito', sans-serif; letter-spacing: 0.01em; }
+.font-mono { font-family: 'JetBrains Mono', monospace; }
+.font-numeric { font-family: 'Bricolage Grotesque', sans-serif; }
+.font-body { font-family: 'Inter', sans-serif; }
+
+.selo {
+  border: 2px solid currentColor; border-radius: 9999px; display: inline-flex;
+  align-items: center; gap: 4px; padding: 2px 10px; font-family: 'Nunito', sans-serif;
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase;
+  white-space: nowrap;
+}
+.ticket-divider {
+  background-image: repeating-linear-gradient(to right, #D9D6D2 0, #D9D6D2 6px, transparent 6px, transparent 13px);
+  height: 1px; width: 100%;
+}
+.crachá { border: 1.5px dashed #C9C6C1; }
+.scrollbar-thin::-webkit-scrollbar { height: 8px; width: 8px; }
+.scrollbar-thin::-webkit-scrollbar-thumb { background: #C9C6C1; border-radius: 4px; }
+.scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
+@keyframes pulseDot { 0%,100% { opacity:1; } 50% { opacity:0.35; } }
+.pulse-dot { animation: pulseDot 1.6s ease-in-out infinite; }
