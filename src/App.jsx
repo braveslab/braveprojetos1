@@ -3,7 +3,8 @@ import {
   Users, LayoutDashboard, FolderKanban, Calendar, DollarSign, CheckCircle2, Circle,
   AlertTriangle, Clock, ChevronDown, ChevronRight, ChevronLeft, Plus, X, Pencil, Trash2,
   TrendingUp, TrendingDown, ListChecks, Search, Mail, Briefcase, Shield, Eye, ArrowRight,
-  Wallet, Building2, Filter, Save, AlertCircle, BadgeCheck, RefreshCw, Link2, LogOut
+  Wallet, Building2, Filter, Save, AlertCircle, BadgeCheck, RefreshCw, Link2, LogOut,
+  Flag, Settings, ClipboardList
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -39,8 +40,10 @@ const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 
 const STATUS_LABEL = { nao_iniciada: 'Não iniciada', em_andamento: 'Em andamento', concluida: 'Concluída' };
 const STATUS_COLOR = { nao_iniciada: THEME.inkSoft, em_andamento: THEME.accent, concluida: THEME.success };
-const PERFIL_LABEL = { admin: 'Administrador', lider: 'Líder de Projeto', membro: 'Membro de Equipe', stakeholder: 'Stakeholder' };
-const PERFIL_ICON = { admin: Shield, lider: Briefcase, membro: Users, stakeholder: Eye };
+const PERFIL_LABEL = { admin: 'Administrador', membro: 'Membro' };
+const PERFIL_ICON = { admin: Shield, membro: Users };
+const PROGRESSO_PRESETS = [0, 25, 50, 75, 100];
+const EMOJI_OPCOES = ['📁', '🚗', '🔧', '🛠️', '📋', '✅', '🏗️', '📊', '🚦', '🔍', '⚙️', '📦', '🎯', '🧭', '🗂️'];
 
 const isAtrasada = (item) => item.status !== 'concluida' && toDate(item.dataFim) < toDate(todayStr());
 
@@ -85,6 +88,10 @@ function dependenciasPendentes(tarefa, project) {
   const deps = tarefa.dependeDeIds || [];
   return deps.map((id) => getTarefaById(project, id)).filter((t) => t && t.status !== 'concluida');
 }
+// --- Marcos (milestones): todas as tarefas marcadas como marco, em todos os projetos visíveis ---
+function getMarcos(project) {
+  return getAllTarefas(project).filter(({ tarefa }) => tarefa.ehMarco).sort((a, b) => a.tarefa.dataFim.localeCompare(b.tarefa.dataFim));
+}
 
 function isAdmin(u) { return u && u.perfil === 'admin'; }
 function isLiderOf(p, u) { return !!u && p.liderId === u.id; }
@@ -92,18 +99,15 @@ function isMembroOf(p, u) { return !!u && p.equipeIds.includes(u.id); }
 function isStakeholderOf(p, u) { return !!u && p.stakeholderIds.includes(u.id); }
 function canViewProject(p, u) {
   if (!u) return false;
-  if (isAdmin(u) || u.perfil === 'stakeholder') return true; // visão geral completa
-  return isLiderOf(p, u) || isMembroOf(p, u); // líder/membro só veem onde atuam
+  if (isAdmin(u)) return true; // admin vê tudo
+  return isLiderOf(p, u) || isMembroOf(p, u) || isStakeholderOf(p, u); // todo o resto só vê onde participa NESTE projeto
 }
 function canEditStructure(p, u) { return isAdmin(u) || isLiderOf(p, u); }
+function canDeleteStructure(u) { return isAdmin(u); } // excluir etapas/tarefas/projetos é só do admin
 function canEditTask(t, p, u) { return isAdmin(u) || isLiderOf(p, u) || (isMembroOf(p, u) && t.responsavelId === u.id); }
 function canCreateProject(u) { return isAdmin(u); }
 function canManageTeamRegistry(u) { return isAdmin(u); }
-
-/* ============================================================
-   UNIDADES (cidades) — usado como sugestão no formulário de projeto
-============================================================ */
-const UNIDADES = ['São Luís', 'Caxias', 'Balsas', 'Timon'];
+function canManageConfig(u) { return isAdmin(u); } // empresas, setores, tipos de atividade
 
 /* ============================================================
    ÁTOMOS DE UI
@@ -133,6 +137,28 @@ function ProgressBar({ value, color }) {
     <div className="w-full bg-gray-100 rounded-full h-2 overflow-hidden">
       <div className="h-2 rounded-full transition-all" style={{ width: `${clamp(value, 0, 100)}%`, background: color || THEME.primary }} />
     </div>
+  );
+}
+
+const AVATAR_PALETTE = [THEME.accent, THEME.primary, THEME.success, THEME.warning, THEME.danger];
+function avatarColorFor(name) {
+  const hash = (name || '').split('').reduce((a, c) => a + c.charCodeAt(0), 0);
+  return AVATAR_PALETTE[hash % AVATAR_PALETTE.length];
+}
+function initials(name) {
+  if (!name) return '?';
+  const partes = name.trim().split(/\s+/);
+  return ((partes[0]?.[0] || '') + (partes[1]?.[0] || '')).toUpperCase();
+}
+function Avatar({ name, size = 28 }) {
+  const color = avatarColorFor(name);
+  return (
+    <span
+      className="inline-flex items-center justify-center rounded-full font-display font-bold shrink-0"
+      style={{ width: size, height: size, minWidth: size, fontSize: size * 0.4, background: `${color}1A`, color, border: `1.5px solid ${color}40` }}
+    >
+      {initials(name)}
+    </span>
   );
 }
 
@@ -186,15 +212,17 @@ function TeamMemberForm({ initial, onSave, onClose }) {
     onSave({ ...form });
   };
   return (
-    <Modal title={initial ? 'Editar membro' : 'Novo membro da equipe'} onClose={onClose}>
+    <Modal title={initial ? 'Editar pessoa' : 'Nova pessoa'} onClose={onClose}>
       <Field label="Nome" required><input className={inputCls} style={inputStyle} value={form.nome} onChange={(e) => set('nome', e.target.value)} placeholder="Nome completo" /></Field>
       <Field label="Cargo" required><input className={inputCls} style={inputStyle} value={form.cargo} onChange={(e) => set('cargo', e.target.value)} placeholder="Ex: Técnico de Vistoria" /></Field>
       <Field label="E-mail" required><input type="email" className={inputCls} style={inputStyle} value={form.email} onChange={(e) => set('email', e.target.value)} placeholder="nome@empresa.com.br" /></Field>
-      <Field label="Perfil de acesso" required hint="Define o que esta pessoa pode ver e editar no sistema.">
-        <select className={inputCls} style={inputStyle} value={form.perfil} onChange={(e) => set('perfil', e.target.value)}>
-          {Object.entries(PERFIL_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-        </select>
-      </Field>
+      <label className="flex items-center gap-2 text-sm mb-2 mt-1">
+        <input type="checkbox" checked={form.perfil === 'admin'} onChange={(e) => set('perfil', e.target.checked ? 'admin' : 'membro')} />
+        É administrador do sistema?
+      </label>
+      <p className="text-xs mb-3" style={{ color: THEME.inkSoft }}>
+        Líder, equipe e stakeholder não são mais escolhidos aqui — esses papéis são definidos dentro de cada projeto, já que a mesma pessoa pode liderar um projeto e ser apenas participante de outro.
+      </p>
       {error && <p className="text-sm mb-3 flex items-center gap-1" style={{ color: THEME.danger }}><AlertCircle size={14} />{error}</p>}
       <div className="flex justify-end gap-2 mt-2">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-md font-medium" style={{ color: THEME.inkSoft }}>Cancelar</button>
@@ -245,28 +273,23 @@ function TeamsPage({ teamMembers, onChanged, currentUser }) {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-5 flex-wrap gap-3">
-        <div>
-          <h2 className="font-display text-2xl font-semibold" style={{ color: THEME.primary }}>Equipes</h2>
-          <p className="text-sm" style={{ color: THEME.inkSoft }}>Cadastro de pessoas, cargos e perfis de acesso ao sistema.</p>
+      <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
+        <div className="relative max-w-sm flex-1">
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: THEME.inkSoft }} />
+          <input className={inputCls} style={{ ...inputStyle, paddingLeft: 32 }} placeholder="Buscar por nome, cargo ou perfil..." value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
         {canManage && (
           <button onClick={() => { setEditing(null); setFormOpen(true); }} className="px-4 py-2 rounded-md text-sm font-medium text-white flex items-center gap-1.5" style={{ background: THEME.accent }}>
-            <Plus size={16} />Novo membro
+            <Plus size={16} />Nova pessoa
           </button>
         )}
       </div>
 
-      <div className="relative mb-4 max-w-sm">
-        <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: THEME.inkSoft }} />
-        <input className={inputCls} style={{ ...inputStyle, paddingLeft: 32 }} placeholder="Buscar por nome, cargo ou perfil..." value={search} onChange={(e) => setSearch(e.target.value)} />
-      </div>
-
-      <div className="bg-white rounded-lg border overflow-hidden" style={{ borderColor: THEME.border }}>
-        {filtered.length === 0 ? <EmptyState icon={Users} text="Nenhum membro encontrado." /> : (
+      <div className="bg-white rounded-2xl border shadow-sm overflow-hidden" style={{ borderColor: THEME.border }}>
+        {filtered.length === 0 ? <EmptyState icon={Users} text="Nenhuma pessoa encontrada." /> : (
           <table className="w-full text-sm">
             <thead><tr className="text-left" style={{ background: '#FAF9F7' }}>
-              {['Nome', 'Cargo', 'Perfil de acesso', 'E-mail', ''].map((h) => (
+              {['Nome', 'Cargo', 'Perfil', 'E-mail', ''].map((h) => (
                 <th key={h} className="px-4 py-3 font-display font-medium text-xs uppercase tracking-wide" style={{ color: THEME.inkSoft }}>{h}</th>
               ))}
             </tr></thead>
@@ -275,7 +298,7 @@ function TeamsPage({ teamMembers, onChanged, currentUser }) {
                 const Icon = PERFIL_ICON[m.perfil];
                 return (
                   <tr key={m.id} className="border-t" style={{ borderColor: THEME.border }}>
-                    <td className="px-4 py-3 font-medium">{m.nome}</td>
+                    <td className="px-4 py-3 font-medium"><div className="flex items-center gap-2.5"><Avatar name={m.nome} size={26} />{m.nome}</div></td>
                     <td className="px-4 py-3" style={{ color: THEME.inkSoft }}>{m.cargo}</td>
                     <td className="px-4 py-3"><Selo color={THEME.primary} icon={Icon}>{PERFIL_LABEL[m.perfil]}</Selo></td>
                     <td className="px-4 py-3 font-mono text-xs" style={{ color: THEME.inkSoft }}>{m.email}</td>
@@ -310,17 +333,98 @@ function TeamsPage({ teamMembers, onChanged, currentUser }) {
 }
 
 /* ============================================================
+   CONFIGURAÇÕES — Usuários, Empresas, Setores, Tipos de Atividade
+============================================================ */
+function SimpleListManager({ icon: Icon, items, onCreate, onRemove, currentUser, placeholder, emptyText }) {
+  const [novo, setNovo] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  const podeGerenciar = canManageConfig(currentUser);
+
+  const add = async () => {
+    if (!novo.trim()) return;
+    setSalvando(true);
+    try { await onCreate(novo.trim()); setNovo(''); } catch (err) { alert(err.message); } finally { setSalvando(false); }
+  };
+  const remove = async (id) => {
+    try { await onRemove(id); } catch (err) { alert(err.message); }
+  };
+
+  return (
+    <div>
+      {podeGerenciar && (
+        <div className="flex gap-2 mb-4 max-w-md">
+          <input className={inputCls} style={inputStyle} value={novo} onChange={(e) => setNovo(e.target.value)}
+            placeholder={placeholder} onKeyDown={(e) => e.key === 'Enter' && add()} />
+          <button onClick={add} disabled={salvando} className="px-4 py-2 rounded-md text-sm font-medium text-white flex items-center gap-1.5 shrink-0 disabled:opacity-60" style={{ background: THEME.accent }}>
+            <Plus size={15} />Adicionar
+          </button>
+        </div>
+      )}
+      {items.length === 0 ? <EmptyState icon={Icon} text={emptyText} /> : (
+        <div className="bg-white rounded-2xl border shadow-sm divide-y max-w-md" style={{ borderColor: THEME.border }}>
+          {items.map((item) => (
+            <div key={item.id} className="flex items-center justify-between px-4 py-3">
+              <span className="text-sm font-medium flex items-center gap-2"><Icon size={14} style={{ color: THEME.inkSoft }} />{item.nome}</span>
+              {podeGerenciar && <button onClick={() => remove(item.id)}><Trash2 size={14} style={{ color: THEME.danger }} /></button>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ConfiguracoesPage({ teamMembers, onChanged, currentUser, empresas, setores, tiposAtividade }) {
+  const [tab, setTab] = useState('usuarios');
+  const TABS = [
+    { id: 'usuarios', label: 'Usuários', icon: Users },
+    { id: 'empresas', label: 'Empresas', icon: Building2 },
+    { id: 'setores', label: 'Setores', icon: Briefcase },
+    { id: 'tipos', label: 'Tipos de Atividade', icon: ListChecks },
+  ];
+  return (
+    <div>
+      <div className="mb-5">
+        <h2 className="font-display text-2xl font-semibold" style={{ color: THEME.primary }}>Configurações</h2>
+        <p className="text-sm" style={{ color: THEME.inkSoft }}>Pessoas, empresas, setores e tipos de atividade usados nos projetos.</p>
+      </div>
+      <div className="flex gap-1 mb-5 border-b overflow-x-auto scrollbar-thin" style={{ borderColor: THEME.border }}>
+        {TABS.map((t) => (
+          <button key={t.id} onClick={() => setTab(t.id)} className="px-4 py-2 text-sm font-medium font-display whitespace-nowrap flex items-center gap-1.5"
+            style={{ color: tab === t.id ? THEME.primary : THEME.inkSoft, borderBottom: tab === t.id ? `2px solid ${THEME.accent}` : '2px solid transparent' }}>
+            <t.icon size={14} />{t.label}
+          </button>
+        ))}
+      </div>
+      {tab === 'usuarios' && <TeamsPage teamMembers={teamMembers} onChanged={onChanged} currentUser={currentUser} />}
+      {tab === 'empresas' && (
+        <SimpleListManager icon={Building2} items={empresas} currentUser={currentUser} placeholder="Nome da empresa"
+          emptyText="Nenhuma empresa cadastrada ainda." onCreate={(nome) => api.criarEmpresa(nome).then(onChanged)} onRemove={(id) => api.removerEmpresa(id).then(onChanged)} />
+      )}
+      {tab === 'setores' && (
+        <SimpleListManager icon={Briefcase} items={setores} currentUser={currentUser} placeholder="Nome do setor"
+          emptyText="Nenhum setor cadastrado ainda." onCreate={(nome) => api.criarSetor(nome).then(onChanged)} onRemove={(id) => api.removerSetor(id).then(onChanged)} />
+      )}
+      {tab === 'tipos' && (
+        <SimpleListManager icon={ListChecks} items={tiposAtividade} currentUser={currentUser} placeholder="Nome do tipo de atividade"
+          emptyText="Nenhum tipo de atividade cadastrado ainda." onCreate={(nome) => api.criarTipoAtividade(nome).then(onChanged)} onRemove={(id) => api.removerTipoAtividade(id).then(onChanged)} />
+      )}
+    </div>
+  );
+}
+
+/* ============================================================
    DASHBOARD — VISÃO GERAL
 ============================================================ */
 function KpiCard({ label, value, sub, color, icon: Icon }) {
   return (
-    <div className="bg-white rounded-lg border p-4" style={{ borderColor: THEME.border }}>
+    <div className="bg-white rounded-2xl border shadow-sm p-4" style={{ borderColor: THEME.border }}>
       <div className="flex items-center justify-between mb-2">
         <span className="text-xs font-display uppercase tracking-wide" style={{ color: THEME.inkSoft }}>{label}</span>
         <Icon size={16} style={{ color }} />
       </div>
       <div className="font-numeric text-2xl font-bold" style={{ color: THEME.ink }}>{value}</div>
-      {sub && <div className="text-xs mt-1" style={{ color }}>{sub}</div>}
+      {sub && <div className="text-xs font-numeric mt-1" style={{ color }}>{sub}</div>}
     </div>
   );
 }
@@ -376,7 +480,7 @@ function DashboardPage({ projects, teamMembers, currentUser, goToProject }) {
       </div>
 
       <div className="grid md:grid-cols-3 gap-4 mb-6">
-        <div className="md:col-span-2 bg-white rounded-lg border p-4" style={{ borderColor: THEME.border }}>
+        <div className="md:col-span-2 bg-white rounded-2xl border shadow-sm p-4" style={{ borderColor: THEME.border }}>
           <h3 className="font-display text-sm uppercase tracking-wide mb-3" style={{ color: THEME.inkSoft }}>Orçamento previsto x realizado</h3>
           {orcamentoChart.length === 0 ? <EmptyState icon={DollarSign} text="Sem projetos para exibir." /> : (
             <ResponsiveContainer width="100%" height={240}>
@@ -392,7 +496,7 @@ function DashboardPage({ projects, teamMembers, currentUser, goToProject }) {
             </ResponsiveContainer>
           )}
         </div>
-        <div className="bg-white rounded-lg border p-4" style={{ borderColor: THEME.border }}>
+        <div className="bg-white rounded-2xl border shadow-sm p-4" style={{ borderColor: THEME.border }}>
           <h3 className="font-display text-sm uppercase tracking-wide mb-3" style={{ color: THEME.inkSoft }}>Projetos por status</h3>
           {statusChart.length === 0 ? <EmptyState icon={FolderKanban} text="Sem projetos." /> : (
             <ResponsiveContainer width="100%" height={220}>
@@ -409,7 +513,7 @@ function DashboardPage({ projects, teamMembers, currentUser, goToProject }) {
       </div>
 
       <div className="grid md:grid-cols-2 gap-4">
-        <div className="bg-white rounded-lg border p-4" style={{ borderColor: THEME.border }}>
+        <div className="bg-white rounded-2xl border shadow-sm p-4" style={{ borderColor: THEME.border }}>
           <h3 className="font-display text-sm uppercase tracking-wide mb-3 flex items-center gap-1.5" style={{ color: THEME.inkSoft }}><Clock size={14} />Próximos prazos (14 dias)</h3>
           {proximosPrazos.length === 0 ? <EmptyState icon={Calendar} text="Nenhum prazo próximo." /> : (
             <ul className="space-y-2">
@@ -425,7 +529,7 @@ function DashboardPage({ projects, teamMembers, currentUser, goToProject }) {
             </ul>
           )}
         </div>
-        <div className="bg-white rounded-lg border p-4" style={{ borderColor: THEME.border }}>
+        <div className="bg-white rounded-2xl border shadow-sm p-4" style={{ borderColor: THEME.border }}>
           <h3 className="font-display text-sm uppercase tracking-wide mb-3 flex items-center gap-1.5" style={{ color: THEME.inkSoft }}><AlertTriangle size={14} />Tarefas atrasadas</h3>
           <div className="flex items-center gap-3">
             <span className="font-numeric text-4xl font-bold" style={{ color: tarefasAtrasadas ? THEME.danger : THEME.success }}>{tarefasAtrasadas}</span>
@@ -436,7 +540,7 @@ function DashboardPage({ projects, teamMembers, currentUser, goToProject }) {
           <ul className="space-y-2 max-h-40 overflow-y-auto scrollbar-thin">
             {visible.map((p) => (
               <li key={p.id} onClick={() => goToProject(p.id)} className="cursor-pointer hover:bg-gray-50 p-1.5 rounded">
-                <div className="flex justify-between text-sm mb-1"><span className="font-medium">{p.nome}</span><span className="font-mono text-xs" style={{ color: THEME.inkSoft }}>{getProjectProgress(p)}%</span></div>
+                <div className="flex justify-between text-sm mb-1"><span className="font-medium">{p.emoji || '📁'} {p.nome}</span><span className="font-numeric text-xs" style={{ color: THEME.inkSoft }}>{getProjectProgress(p)}%</span></div>
                 <ProgressBar value={getProjectProgress(p)} color={progressColor(getProjectProgress(p))} />
               </li>
             ))}
@@ -450,11 +554,12 @@ function DashboardPage({ projects, teamMembers, currentUser, goToProject }) {
 /* ============================================================
    LISTA DE PROJETOS
 ============================================================ */
-function ProjectsListPage({ projects, currentUser, teamMembers, openProject, openNewProject }) {
+function ProjectsListPage({ projects, currentUser, teamMembers, empresas, openProject, openNewProject }) {
   const [filterStatus, setFilterStatus] = useState('todos');
   const visible = projects.filter((p) => canViewProject(p, currentUser));
   const filtered = filterStatus === 'todos' ? visible : visible.filter((p) => getProjectStatus(p) === filterStatus);
   const liderNome = (id) => teamMembers.find((m) => m.id === id)?.nome || '—';
+  const empresaNome = (id) => empresas.find((e) => e.id === id)?.nome;
 
   return (
     <div>
@@ -484,19 +589,21 @@ function ProjectsListPage({ projects, currentUser, teamMembers, openProject, ope
       {filtered.length === 0 ? <EmptyState icon={FolderKanban} text="Nenhum projeto encontrado para este filtro." /> : (
         <div className="grid md:grid-cols-2 gap-4">
           {filtered.map((p) => (
-            <div key={p.id} onClick={() => openProject(p.id)} className="bg-white rounded-lg border p-4 cursor-pointer hover:shadow-md transition-shadow" style={{ borderColor: THEME.border }}>
+            <div key={p.id} onClick={() => openProject(p.id)} className="bg-white rounded-2xl border shadow-sm p-4 cursor-pointer hover:shadow-md transition-shadow" style={{ borderColor: THEME.border }}>
               <div className="flex justify-between items-start mb-2">
-                <h3 className="font-display font-semibold text-base pr-2" style={{ color: THEME.primary }}>{p.nome}</h3>
+                <h3 className="font-display font-semibold text-base pr-2 flex items-center gap-2" style={{ color: THEME.primary }}>
+                  <span className="text-lg leading-none">{p.emoji || '📁'}</span>{p.nome}
+                </h3>
                 <ProjectStatusSelo project={p} />
               </div>
               <p className="text-sm mb-3" style={{ color: THEME.inkSoft }}>{p.descricao}</p>
-              <div className="flex items-center gap-3 text-xs mb-3" style={{ color: THEME.inkSoft }}>
-                <span className="flex items-center gap-1"><Building2 size={12} />{p.unidade}</span>
-                <span className="flex items-center gap-1"><Briefcase size={12} />{liderNome(p.liderId)}</span>
+              <div className="flex items-center gap-3 text-xs mb-3 flex-wrap" style={{ color: THEME.inkSoft }}>
+                {empresaNome(p.empresaId) && <span className="flex items-center gap-1"><Building2 size={12} />{empresaNome(p.empresaId)}</span>}
+                <span className="flex items-center gap-1.5"><Avatar name={liderNome(p.liderId)} size={18} />{liderNome(p.liderId)}</span>
                 <span className="flex items-center gap-1 font-numeric"><Calendar size={12} />{fmtDateBR(p.dataInicio)} → {fmtDateBR(p.dataPrevisaoFim)}</span>
               </div>
               <ProgressBar value={getProjectProgress(p)} color={progressColor(getProjectProgress(p))} />
-              <div className="flex justify-between mt-2 text-xs font-mono" style={{ color: THEME.inkSoft }}>
+              <div className="flex justify-between mt-2 text-xs font-numeric" style={{ color: THEME.inkSoft }}>
                 <span>{getProjectProgress(p)}% concluído</span>
                 <span>{fmtMoney(getRealizado(p))} / {fmtMoney(p.orcamentoPrevisto)}</span>
               </div>
@@ -509,14 +616,82 @@ function ProjectsListPage({ projects, currentUser, teamMembers, openProject, ope
 }
 
 /* ============================================================
+   MINHAS TAREFAS — centraliza as tarefas sob responsabilidade
+   do usuário logado, em todos os projetos que ele vê.
+============================================================ */
+function MyTasksPage({ projects, teamMembers, currentUser, tiposAtividade, onChanged, goToProject }) {
+  const [filtro, setFiltro] = useState('pendentes');
+  const [detalhe, setDetalhe] = useState(null);
+
+  const minhas = [];
+  projects.filter((p) => canViewProject(p, currentUser)).forEach((p) => {
+    p.etapas.forEach((e) => e.tarefas.forEach((t) => {
+      if (t.responsavelId === currentUser.id) minhas.push({ tarefa: t, projeto: p, etapaNome: e.nome });
+    }));
+  });
+  minhas.sort((a, b) => a.tarefa.dataFim.localeCompare(b.tarefa.dataFim));
+  const visiveis = filtro === 'pendentes' ? minhas.filter(({ tarefa }) => tarefa.status !== 'concluida') : minhas;
+
+  const quickUpdate = async (tarefa, patch) => {
+    try {
+      await api.atualizarProgressoTarefa(tarefa.id, patch.status ?? tarefa.status, patch.progresso ?? tarefa.progresso);
+      await onChanged();
+    } catch (err) { alert(err.message); }
+  };
+
+  return (
+    <div>
+      <div className="mb-5">
+        <h2 className="font-display text-2xl font-semibold" style={{ color: THEME.primary }}>Minhas Tarefas</h2>
+        <p className="text-sm" style={{ color: THEME.inkSoft }}>Tudo que está sob a sua responsabilidade, em todos os projetos.</p>
+      </div>
+      <div className="flex gap-2 mb-4">
+        {[['pendentes', 'Pendentes'], ['todas', 'Todas']].map(([id, label]) => (
+          <button key={id} onClick={() => setFiltro(id)} className="px-3 py-1 rounded-full text-xs font-medium font-display uppercase tracking-wide"
+            style={{ background: filtro === id ? THEME.primary : '#fff', color: filtro === id ? '#fff' : THEME.inkSoft, border: `1px solid ${THEME.border}` }}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {visiveis.length === 0 ? <EmptyState icon={ClipboardList} text="Nenhuma tarefa por aqui." /> : (
+        <div className="bg-white rounded-2xl border shadow-sm divide-y" style={{ borderColor: THEME.border }}>
+          {visiveis.map(({ tarefa: t, projeto, etapaNome }) => (
+            <div key={t.id} className="flex items-center gap-3 px-4 py-3 flex-wrap">
+              <div className="flex-1 min-w-[180px]">
+                <div className="flex items-center gap-1.5">
+                  {t.ehMarco && <Flag size={12} style={{ color: THEME.accent }} />}
+                  <span className="text-sm font-medium">{t.nome}</span>
+                  <button onClick={() => setDetalhe({ tarefa: t, projeto })} className="p-0.5 rounded hover:bg-gray-100"><Eye size={12} style={{ color: THEME.inkSoft }} /></button>
+                </div>
+                <button onClick={() => goToProject(projeto.id)} className="text-xs hover:underline" style={{ color: THEME.inkSoft }}>{projeto.emoji || '📁'} {projeto.nome} · {etapaNome}</button>
+              </div>
+              <span className="text-xs font-numeric w-24 shrink-0" style={{ color: isAtrasada(t) ? THEME.danger : THEME.inkSoft }}>{fmtDateBR(t.dataFim)}</span>
+              <select className="text-xs rounded border px-1 py-0.5 shrink-0" style={{ borderColor: THEME.border }} value={t.status} onChange={(e) => quickUpdate(t, { status: e.target.value })}>
+                {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+              <select className="text-xs rounded border px-1.5 py-0.5 font-numeric w-20 shrink-0" style={{ borderColor: THEME.border }}
+                value={PROGRESSO_PRESETS.includes(t.progresso) ? t.progresso : ''}
+                onChange={(e) => quickUpdate(t, { progresso: Number(e.target.value) })}>
+                {!PROGRESSO_PRESETS.includes(t.progresso) && <option value="">{t.progresso}%</option>}
+                {PROGRESSO_PRESETS.map((p) => <option key={p} value={p}>{p}%</option>)}
+              </select>
+            </div>
+          ))}
+        </div>
+      )}
+      {detalhe && <TarefaDetalheModal tarefa={detalhe.tarefa} project={detalhe.projeto} teamMembers={teamMembers} tiposAtividade={tiposAtividade} onClose={() => setDetalhe(null)} />}
+    </div>
+  );
+}
+
+/* ============================================================
    FORMULÁRIO DE PROJETO (criar / editar)
 ============================================================ */
 const PMBOK_TEMPLATE = ['Iniciação', 'Planejamento', 'Execução', 'Monitoramento e Controle', 'Encerramento'];
 
-function ProjectForm({ initial, teamMembers, onSave, onClose }) {
-  const lideres = teamMembers.filter((m) => m.perfil === 'lider' || m.perfil === 'admin');
+function ProjectForm({ initial, teamMembers, empresas, setores, onSave, onClose }) {
   const [form, setForm] = useState(initial || {
-    nome: '', descricao: '', unidade: '', liderId: lideres[0]?.id || '',
+    nome: '', descricao: '', empresaId: '', setorId: '', emoji: EMOJI_OPCOES[0], liderId: teamMembers[0]?.id || '',
     equipeIds: [], stakeholderIds: [], dataInicio: todayStr(), dataPrevisaoFim: '', orcamentoPrevisto: '',
     usarTemplate: true,
   });
@@ -545,7 +720,7 @@ function ProjectForm({ initial, teamMembers, onSave, onClose }) {
       });
     }
     onSave({
-      nome: form.nome, descricao: form.descricao, unidade: form.unidade,
+      nome: form.nome, descricao: form.descricao, empresaId: form.empresaId || null, setorId: form.setorId || null, emoji: form.emoji,
       liderId: form.liderId, equipeIds: form.equipeIds, stakeholderIds: form.stakeholderIds,
       dataInicio: form.dataInicio, dataPrevisaoFim: form.dataPrevisaoFim,
       orcamentoPrevisto: Number(form.orcamentoPrevisto) || 0, etapasIniciais,
@@ -554,13 +729,43 @@ function ProjectForm({ initial, teamMembers, onSave, onClose }) {
 
   return (
     <Modal title={initial ? 'Editar projeto' : 'Novo projeto'} onClose={onClose} wide>
+      <Field label="Emoji do projeto">
+        <div className="flex flex-wrap gap-1.5">
+          {EMOJI_OPCOES.map((e) => (
+            <button key={e} type="button" onClick={() => set('emoji', e)}
+              className="w-9 h-9 rounded-lg flex items-center justify-center text-lg border-2"
+              style={{ borderColor: form.emoji === e ? THEME.accent : THEME.border, background: form.emoji === e ? `${THEME.accent}14` : '#fff' }}>
+              {e}
+            </button>
+          ))}
+        </div>
+      </Field>
+
       <div className="grid md:grid-cols-2 gap-x-4">
         <Field label="Nome do projeto" required><input className={inputCls} style={inputStyle} value={form.nome} onChange={(e) => set('nome', e.target.value)} /></Field>
-        <Field label="Unidade / Cidade">
-          <input className={inputCls} style={inputStyle} list="unidades-list" value={form.unidade} onChange={(e) => set('unidade', e.target.value)} placeholder="Ex: Caxias" />
-          <datalist id="unidades-list">{UNIDADES.map((u) => <option key={u} value={u} />)}</datalist>
+        <Field label="Líder do projeto" required>
+          <select className={inputCls} style={inputStyle} value={form.liderId} onChange={(e) => set('liderId', e.target.value)}>
+            <option value="">Selecione...</option>
+            {teamMembers.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
+          </select>
         </Field>
       </div>
+
+      <div className="grid md:grid-cols-2 gap-x-4">
+        <Field label="Empresa" hint={empresas.length === 0 ? 'Cadastre empresas em Configurações.' : undefined}>
+          <select className={inputCls} style={inputStyle} value={form.empresaId} onChange={(e) => set('empresaId', e.target.value)}>
+            <option value="">Selecione...</option>
+            {empresas.map((e) => <option key={e.id} value={e.id}>{e.nome}</option>)}
+          </select>
+        </Field>
+        <Field label="Setor" hint={setores.length === 0 ? 'Cadastre setores em Configurações.' : undefined}>
+          <select className={inputCls} style={inputStyle} value={form.setorId} onChange={(e) => set('setorId', e.target.value)}>
+            <option value="">Selecione...</option>
+            {setores.map((s) => <option key={s.id} value={s.id}>{s.nome}</option>)}
+          </select>
+        </Field>
+      </div>
+
       <Field label="Descrição"><textarea className={inputCls} style={inputStyle} rows={2} value={form.descricao} onChange={(e) => set('descricao', e.target.value)} /></Field>
 
       <div className="grid md:grid-cols-3 gap-x-4">
@@ -568,13 +773,6 @@ function ProjectForm({ initial, teamMembers, onSave, onClose }) {
         <Field label="Previsão de finalização" required><input type="date" className={inputCls} style={inputStyle} value={form.dataPrevisaoFim} onChange={(e) => set('dataPrevisaoFim', e.target.value)} /></Field>
         <Field label="Orçamento previsto (R$)" required><input type="number" min="0" step="0.01" className={inputCls} style={inputStyle} value={form.orcamentoPrevisto} onChange={(e) => set('orcamentoPrevisto', e.target.value)} /></Field>
       </div>
-
-      <Field label="Líder do projeto" required>
-        <select className={inputCls} style={inputStyle} value={form.liderId} onChange={(e) => set('liderId', e.target.value)}>
-          <option value="">Selecione...</option>
-          {lideres.map((m) => <option key={m.id} value={m.id}>{m.nome} ({PERFIL_LABEL[m.perfil]})</option>)}
-        </select>
-      </Field>
 
       <div className="grid md:grid-cols-2 gap-x-4">
         <Field label="Equipe do projeto" hint="Quem vai executar as tarefas.">
@@ -586,7 +784,7 @@ function ProjectForm({ initial, teamMembers, onSave, onClose }) {
             ))}
           </div>
         </Field>
-        <Field label="Stakeholders" hint="Stakeholders já visualizam todos os projetos; aqui você só destaca quem são os interessados diretos deste projeto.">
+        <Field label="Stakeholders" hint="Quem acompanha este projeto sem executar tarefas — só eles (e o líder/equipe) verão este projeto.">
           <div className="border rounded-md max-h-32 overflow-y-auto scrollbar-thin p-2" style={{ borderColor: THEME.border }}>
             {teamMembers.map((m) => (
               <label key={m.id} className="flex items-center gap-2 text-sm py-0.5">
@@ -639,45 +837,82 @@ function EtapaForm({ initial, onSave, onClose }) {
   );
 }
 
-function TarefaForm({ initial, equipe, allTarefas, onSave, onClose }) {
+function TarefaForm({ initial, equipe, allTarefas, tiposAtividade, onSave, onClose }) {
   const [form, setForm] = useState(
     initial ? { ...initial, dependeDeIds: initial.dependeDeIds || [] }
-            : { nome: '', responsavelId: equipe[0]?.id || '', dataInicio: todayStr(), dataFim: todayStr(), status: 'nao_iniciada', progresso: 0, dependeDeIds: [] }
+            : { nome: '', descricao: '', responsavelId: equipe[0]?.id || '', dataInicio: todayStr(), dataFim: todayStr(),
+                status: 'nao_iniciada', progresso: 0, dependeDeIds: [], ehMarco: false, definidaEmReuniao: false, tipoAtividadeId: '' }
   );
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const toggleDep = (id) => setForm((f) => ({ ...f, dependeDeIds: f.dependeDeIds.includes(id) ? f.dependeDeIds.filter((x) => x !== id) : [...f.dependeDeIds, id] }));
+
+  const gruposPredecessoras = {};
+  (allTarefas || []).forEach(({ etapaNome, tarefa }) => { (gruposPredecessoras[etapaNome] ||= []).push(tarefa); });
+
   return (
-    <Modal title={initial ? 'Editar tarefa' : 'Nova tarefa'} onClose={onClose}>
+    <Modal title={initial ? 'Editar tarefa' : 'Nova tarefa'} onClose={onClose} wide>
       <Field label="Descrição da tarefa" required><input className={inputCls} style={inputStyle} value={form.nome} onChange={(e) => set('nome', e.target.value)} /></Field>
-      <Field label="Responsável" required>
-        <select className={inputCls} style={inputStyle} value={form.responsavelId} onChange={(e) => set('responsavelId', e.target.value)}>
-          {equipe.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
-        </select>
-      </Field>
+      <Field label="Detalhes / descrição da atividade"><textarea className={inputCls} style={inputStyle} rows={2} value={form.descricao || ''} onChange={(e) => set('descricao', e.target.value)} /></Field>
+
+      <div className="grid md:grid-cols-2 gap-x-3">
+        <Field label="Responsável" required>
+          <select className={inputCls} style={inputStyle} value={form.responsavelId} onChange={(e) => set('responsavelId', e.target.value)}>
+            {equipe.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
+          </select>
+        </Field>
+        <Field label="Tipo de atividade" hint={(!tiposAtividade || tiposAtividade.length === 0) ? 'Cadastre tipos em Configurações.' : undefined}>
+          <select className={inputCls} style={inputStyle} value={form.tipoAtividadeId || ''} onChange={(e) => set('tipoAtividadeId', e.target.value || null)}>
+            <option value="">Selecione...</option>
+            {(tiposAtividade || []).map((t) => <option key={t.id} value={t.id}>{t.nome}</option>)}
+          </select>
+        </Field>
+      </div>
+
       <div className="grid grid-cols-2 gap-x-3">
         <Field label="Início" required><input type="date" className={inputCls} style={inputStyle} value={form.dataInicio} onChange={(e) => set('dataInicio', e.target.value)} /></Field>
         <Field label="Fim previsto" required><input type="date" className={inputCls} style={inputStyle} value={form.dataFim} onChange={(e) => set('dataFim', e.target.value)} /></Field>
       </div>
-      <div className="grid grid-cols-2 gap-x-3">
-        <Field label="Status">
-          <select className={inputCls} style={inputStyle} value={form.status} onChange={(e) => set('status', e.target.value)}>
-            {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-        </Field>
-        <Field label="Progresso (%)"><input type="number" min="0" max="100" className={inputCls} style={inputStyle} value={form.progresso} onChange={(e) => set('progresso', clamp(Number(e.target.value), 0, 100))} /></Field>
-      </div>
-      <Field label="Depende de (predecessoras)" hint="Esta tarefa fica sinalizada se avançar antes que as marcadas abaixo sejam concluídas.">
-        <div className="border rounded-md max-h-32 overflow-y-auto scrollbar-thin p-2" style={{ borderColor: THEME.border }}>
-          {(!allTarefas || allTarefas.length === 0) ? (
-            <p className="text-xs" style={{ color: THEME.inkSoft }}>Nenhuma outra tarefa disponível ainda.</p>
-          ) : allTarefas.map(({ etapaNome, tarefa: t2 }) => (
-            <label key={t2.id} className="flex items-center gap-2 text-sm py-0.5">
-              <input type="checkbox" checked={form.dependeDeIds.includes(t2.id)} onChange={() => toggleDep(t2.id)} />
-              <span className="truncate">{t2.nome} <span className="text-xs" style={{ color: THEME.inkSoft }}>· {etapaNome}</span></span>
-            </label>
+
+      <Field label="Status">
+        <select className={inputCls} style={inputStyle} value={form.status} onChange={(e) => set('status', e.target.value)}>
+          {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+      </Field>
+      <Field label="Progresso (%)">
+        <div className="flex gap-1.5">
+          {PROGRESSO_PRESETS.map((p) => (
+            <button key={p} type="button" onClick={() => set('progresso', p)}
+              className="flex-1 py-1.5 rounded-md text-xs font-numeric font-semibold border transition-colors"
+              style={{ borderColor: form.progresso === p ? THEME.accent : THEME.border, background: form.progresso === p ? THEME.accent : '#fff', color: form.progresso === p ? '#fff' : THEME.ink }}>
+              {p}%
+            </button>
           ))}
         </div>
       </Field>
+
+      <div className="flex flex-wrap gap-4 mb-3 mt-1">
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!form.ehMarco} onChange={(e) => set('ehMarco', e.target.checked)} />🚩 É um marco (milestone)</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!form.definidaEmReuniao} onChange={(e) => set('definidaEmReuniao', e.target.checked)} />🗒️ Definida em reunião</label>
+      </div>
+
+      <Field label="Depende de (predecessoras)" hint="Organizado por etapa — marque as tarefas que precisam terminar antes desta.">
+        <div className="border rounded-md max-h-44 overflow-y-auto scrollbar-thin p-2" style={{ borderColor: THEME.border }}>
+          {Object.keys(gruposPredecessoras).length === 0 ? (
+            <p className="text-xs" style={{ color: THEME.inkSoft }}>Nenhuma outra tarefa disponível ainda.</p>
+          ) : Object.entries(gruposPredecessoras).map(([etapaNome, tarefasDaEtapa]) => (
+            <div key={etapaNome} className="mb-2">
+              <p className="text-xs font-display font-semibold uppercase tracking-wide mb-1" style={{ color: THEME.inkSoft }}>{etapaNome}</p>
+              {tarefasDaEtapa.map((t2) => (
+                <label key={t2.id} className="flex items-center gap-2 text-sm py-0.5 pl-3">
+                  <input type="checkbox" checked={form.dependeDeIds.includes(t2.id)} onChange={() => toggleDep(t2.id)} />
+                  <span className="truncate">{t2.nome}</span>
+                </label>
+              ))}
+            </div>
+          ))}
+        </div>
+      </Field>
+
       <div className="flex justify-end gap-2 mt-2">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-md font-medium" style={{ color: THEME.inkSoft }}>Cancelar</button>
         <button onClick={() => form.nome.trim() && onSave({ ...form })} className="px-4 py-2 text-sm rounded-md font-medium text-white" style={{ background: THEME.primary }}>Salvar</button>
@@ -686,10 +921,51 @@ function TarefaForm({ initial, equipe, allTarefas, onSave, onClose }) {
   );
 }
 
-function StagesTasksTab({ project, onChanged, currentUser, teamMembers }) {
+function TarefaDetalheModal({ tarefa, project, teamMembers, tiposAtividade, onClose }) {
+  const resp = teamMembers.find((m) => m.id === tarefa.responsavelId);
+  const tipo = (tiposAtividade || []).find((t) => t.id === tarefa.tipoAtividadeId);
+  const deps = (tarefa.dependeDeIds || []).map((id) => getTarefaById(project, id)).filter(Boolean);
+  return (
+    <Modal title="Detalhes da tarefa" onClose={onClose}>
+      <h3 className="font-display font-semibold text-base mb-1" style={{ color: THEME.primary }}>{tarefa.nome}</h3>
+      <div className="flex items-center gap-2 mb-3 flex-wrap">
+        <Selo color={isAtrasada(tarefa) ? THEME.danger : STATUS_COLOR[tarefa.status]}>{isAtrasada(tarefa) ? 'Atrasada' : STATUS_LABEL[tarefa.status]}</Selo>
+        {tarefa.ehMarco && <Selo color={THEME.primary} icon={Flag}>Marco</Selo>}
+        {tarefa.definidaEmReuniao && <Selo color={THEME.inkSoft} icon={Users}>Definida em reunião</Selo>}
+      </div>
+      {tarefa.descricao && <p className="text-sm mb-3" style={{ color: THEME.inkSoft }}>{tarefa.descricao}</p>}
+      <div className="grid grid-cols-2 gap-3 text-sm mb-3">
+        <div><p className="text-xs font-display uppercase" style={{ color: THEME.inkSoft }}>Responsável</p><div className="flex items-center gap-1.5 mt-1"><Avatar name={resp?.nome} size={22} />{resp?.nome || '—'}</div></div>
+        <div><p className="text-xs font-display uppercase" style={{ color: THEME.inkSoft }}>Tipo de atividade</p><p className="mt-1">{tipo?.nome || '—'}</p></div>
+        <div><p className="text-xs font-display uppercase" style={{ color: THEME.inkSoft }}>Período</p><p className="font-numeric mt-1">{fmtDateBR(tarefa.dataInicio)} → {fmtDateBR(tarefa.dataFim)}</p></div>
+        <div><p className="text-xs font-display uppercase" style={{ color: THEME.inkSoft }}>Progresso</p><p className="font-numeric mt-1">{tarefa.progresso}%</p></div>
+      </div>
+      <div>
+        <p className="text-xs font-display uppercase mb-1" style={{ color: THEME.inkSoft }}>Predecessoras</p>
+        {deps.length === 0 ? <p className="text-sm" style={{ color: THEME.inkSoft }}>Nenhuma.</p> : (
+          <ul className="space-y-1">
+            {deps.map((d) => (
+              <li key={d.id} className="text-sm flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full" style={{ background: d.status === 'concluida' ? THEME.success : THEME.warning }} />
+                {d.nome}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="flex justify-end mt-4">
+        <button onClick={onClose} className="px-4 py-2 text-sm rounded-md font-medium" style={{ color: THEME.inkSoft }}>Fechar</button>
+      </div>
+    </Modal>
+  );
+}
+
+function StagesTasksTab({ project, onChanged, currentUser, teamMembers, tiposAtividade }) {
   const podeEditarEstrutura = canEditStructure(project, currentUser);
+  const podeExcluir = canDeleteStructure(currentUser);
   const [etapaForm, setEtapaForm] = useState(null);
   const [tarefaCtx, setTarefaCtx] = useState(null);
+  const [detalheTarefa, setDetalheTarefa] = useState(null);
   const [confirmDel, setConfirmDel] = useState(null);
   const equipeDoProjeto = teamMembers.filter((m) => project.equipeIds.includes(m.id) || m.id === project.liderId);
 
@@ -736,19 +1012,17 @@ function StagesTasksTab({ project, onChanged, currentUser, teamMembers }) {
       {project.etapas.length === 0 ? <EmptyState icon={ListChecks} text="Nenhuma etapa cadastrada ainda." /> : (
         <div className="space-y-4">
           {project.etapas.map((etapa) => (
-            <div key={etapa.id} className="bg-white rounded-lg border" style={{ borderColor: THEME.border }}>
+            <div key={etapa.id} className="bg-white rounded-2xl border shadow-sm" style={{ borderColor: THEME.border }}>
               <div className="flex items-center justify-between p-3 border-b" style={{ borderColor: THEME.border }}>
                 <div className="flex items-center gap-2 flex-wrap">
                   <h4 className="font-display font-semibold text-sm" style={{ color: THEME.primary }}>{etapa.nome}</h4>
                   <EtapaStatusSelo etapa={etapa} />
                   <span className="text-xs font-numeric" style={{ color: THEME.inkSoft }}>{fmtDateBR(etapa.dataInicio)} → {fmtDateBR(etapa.dataFim)}</span>
                 </div>
-                {podeEditarEstrutura && (
-                  <div className="flex items-center gap-1">
-                    <button onClick={() => setEtapaForm({ mode: 'edit', etapa })} className="p-1.5 rounded hover:bg-gray-100"><Pencil size={13} style={{ color: THEME.inkSoft }} /></button>
-                    <button onClick={() => setConfirmDel({ type: 'etapa', etapa })} className="p-1.5 rounded hover:bg-gray-100"><Trash2 size={13} style={{ color: THEME.danger }} /></button>
-                  </div>
-                )}
+                <div className="flex items-center gap-1">
+                  {podeEditarEstrutura && <button onClick={() => setEtapaForm({ mode: 'edit', etapa })} className="p-1.5 rounded hover:bg-gray-100"><Pencil size={13} style={{ color: THEME.inkSoft }} /></button>}
+                  {podeExcluir && <button onClick={() => setConfirmDel({ type: 'etapa', etapa })} className="p-1.5 rounded hover:bg-gray-100"><Trash2 size={13} style={{ color: THEME.danger }} /></button>}
+                </div>
               </div>
               <div className="px-3 pt-2"><ProgressBar value={getEtapaProgress(etapa)} color={progressColor(getEtapaProgress(etapa))} /></div>
               <div className="p-3">
@@ -766,6 +1040,7 @@ function StagesTasksTab({ project, onChanged, currentUser, teamMembers }) {
                           <tr key={t.id} className="border-t" style={{ borderColor: THEME.border }}>
                             <td className="py-2 pr-2">
                               <div className="flex items-center gap-1.5">
+                                {t.ehMarco && <span title="Marco do projeto"><Flag size={12} style={{ color: THEME.accent }} /></span>}
                                 <span>{t.nome}</span>
                                 {(t.dependeDeIds && t.dependeDeIds.length > 0) && (
                                   <span title={`Depende de: ${t.dependeDeIds.map((id) => getTarefaById(project, id)?.nome).filter(Boolean).join(', ')}`}>
@@ -777,33 +1052,35 @@ function StagesTasksTab({ project, onChanged, currentUser, teamMembers }) {
                                     <AlertTriangle size={12} style={{ color: THEME.warning }} />
                                   </span>
                                 )}
+                                <button onClick={() => setDetalheTarefa(t)} title="Ver detalhes" className="p-0.5 rounded hover:bg-gray-100">
+                                  <Eye size={12} style={{ color: THEME.inkSoft }} />
+                                </button>
                               </div>
                             </td>
-                            <td className="py-2 pr-2" style={{ color: THEME.inkSoft }}>{resp?.nome || '—'}</td>
+                            <td className="py-2 pr-2" style={{ color: THEME.inkSoft }}>
+                              <div className="flex items-center gap-1.5"><Avatar name={resp?.nome} size={20} />{resp?.nome || '—'}</div>
+                            </td>
                             <td className="py-2 pr-2 font-numeric text-xs" style={{ color: isAtrasada(t) ? THEME.danger : THEME.inkSoft }}>{fmtDateBR(t.dataFim)}</td>
                             <td className="py-2 pr-2">
-                              {podeFull ? (
-                                <select className="text-xs rounded border px-1 py-0.5" style={{ borderColor: THEME.border }} value={t.status} onChange={(e) => quickUpdate(etapa.id, t, { status: e.target.value })}>
-                                  {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                                </select>
-                              ) : podeRapido ? (
+                              {podeRapido ? (
                                 <select className="text-xs rounded border px-1 py-0.5" style={{ borderColor: THEME.border }} value={t.status} onChange={(e) => quickUpdate(etapa.id, t, { status: e.target.value })}>
                                   {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                                 </select>
                               ) : <Selo color={isAtrasada(t) ? THEME.danger : STATUS_COLOR[t.status]}>{isAtrasada(t) ? 'Atrasada' : STATUS_LABEL[t.status]}</Selo>}
                             </td>
-                            <td className="py-2 pr-2 w-28">
+                            <td className="py-2 pr-2 w-24">
                               {podeRapido ? (
-                                <input type="number" min="0" max="100" value={t.progresso} onChange={(e) => quickUpdate(etapa.id, t, { progresso: clamp(Number(e.target.value), 0, 100) })} className="w-16 text-xs rounded border px-1 py-0.5 font-mono" style={{ borderColor: THEME.border }} />
-                              ) : <span className="font-mono text-xs">{t.progresso}%</span>}
+                                <select className="text-xs rounded border px-1.5 py-0.5 font-numeric" style={{ borderColor: THEME.border }}
+                                  value={PROGRESSO_PRESETS.includes(t.progresso) ? t.progresso : ''}
+                                  onChange={(e) => quickUpdate(etapa.id, t, { progresso: Number(e.target.value) })}>
+                                  {!PROGRESSO_PRESETS.includes(t.progresso) && <option value="">{t.progresso}%</option>}
+                                  {PROGRESSO_PRESETS.map((p) => <option key={p} value={p}>{p}%</option>)}
+                                </select>
+                              ) : <span className="font-numeric text-xs">{t.progresso}%</span>}
                             </td>
                             <td className="py-2 text-right whitespace-nowrap">
-                              {podeFull && (
-                                <>
-                                  <button onClick={() => setTarefaCtx({ mode: 'edit', etapaId: etapa.id, tarefa: t })} className="p-1 rounded hover:bg-gray-100 mr-1"><Pencil size={12} style={{ color: THEME.inkSoft }} /></button>
-                                  <button onClick={() => setConfirmDel({ type: 'tarefa', etapaId: etapa.id, tarefa: t })} className="p-1 rounded hover:bg-gray-100"><Trash2 size={12} style={{ color: THEME.danger }} /></button>
-                                </>
-                              )}
+                              {podeFull && <button onClick={() => setTarefaCtx({ mode: 'edit', etapaId: etapa.id, tarefa: t })} className="p-1 rounded hover:bg-gray-100 mr-1"><Pencil size={12} style={{ color: THEME.inkSoft }} /></button>}
+                              {podeExcluir && <button onClick={() => setConfirmDel({ type: 'tarefa', etapaId: etapa.id, tarefa: t })} className="p-1 rounded hover:bg-gray-100"><Trash2 size={12} style={{ color: THEME.danger }} /></button>}
                             </td>
                           </tr>
                         );
@@ -827,12 +1104,16 @@ function StagesTasksTab({ project, onChanged, currentUser, teamMembers }) {
         <TarefaForm
           initial={tarefaCtx.mode === 'edit' ? tarefaCtx.tarefa : null}
           equipe={equipeDoProjeto.length ? equipeDoProjeto : teamMembers}
+          tiposAtividade={tiposAtividade}
           allTarefas={getAllTarefas(project).filter(({ tarefa: t2 }) =>
             t2.id !== tarefaCtx.tarefa?.id && !(tarefaCtx.tarefa && (t2.dependeDeIds || []).includes(tarefaCtx.tarefa.id))
           )}
           onSave={(t) => saveTarefa(tarefaCtx.etapaId, t)}
           onClose={() => setTarefaCtx(null)}
         />
+      )}
+      {detalheTarefa && (
+        <TarefaDetalheModal tarefa={detalheTarefa} project={project} teamMembers={teamMembers} tiposAtividade={tiposAtividade} onClose={() => setDetalheTarefa(null)} />
       )}
       {confirmDel && (
         <Modal title="Confirmar exclusão" onClose={() => setConfirmDel(null)}>
@@ -900,7 +1181,7 @@ function BudgetTab({ project, onChanged, currentUser }) {
         {podeEditar && <button onClick={() => setFormOpen(true)} className="px-3 py-1.5 rounded-md text-xs font-medium text-white flex items-center gap-1" style={{ background: THEME.accent }}><Plus size={13} />Novo lançamento</button>}
       </div>
       {project.lancamentos.length === 0 ? <EmptyState icon={DollarSign} text="Nenhum lançamento registrado." /> : (
-        <div className="bg-white rounded-lg border overflow-hidden" style={{ borderColor: THEME.border }}>
+        <div className="bg-white rounded-2xl border shadow-sm overflow-hidden" style={{ borderColor: THEME.border }}>
           <table className="w-full text-sm">
             <thead><tr style={{ background: '#FAF9F7' }}>{['Data', 'Descrição', 'Valor', ''].map((h) => <th key={h} className="text-left px-3 py-2 font-display text-xs uppercase tracking-wide" style={{ color: THEME.inkSoft }}>{h}</th>)}</tr></thead>
             <tbody>
@@ -908,7 +1189,7 @@ function BudgetTab({ project, onChanged, currentUser }) {
                 <tr key={l.id} className="border-t" style={{ borderColor: THEME.border }}>
                   <td className="px-3 py-2 font-numeric text-xs">{fmtDateBR(l.data)}</td>
                   <td className="px-3 py-2">{l.descricao}</td>
-                  <td className="px-3 py-2 font-mono">{fmtMoney(l.valor)}</td>
+                  <td className="px-3 py-2 font-numeric">{fmtMoney(l.valor)}</td>
                   <td className="px-3 py-2 text-right">{podeEditar && <button onClick={() => removeLancamento(l.id)}><Trash2 size={13} style={{ color: THEME.danger }} /></button>}</td>
                 </tr>
               ))}
@@ -969,14 +1250,14 @@ function GanttChart({ project }) {
         <div className="absolute rounded h-4 top-1/2 -translate-y-1/2" style={{ left, width: Math.max(width, 6), background: `${color}30`, border: `1.5px solid ${color}` }}>
           {fill !== undefined && <div className="h-full rounded-l" style={{ width: `${fill}%`, background: color }} />}
         </div>
-        {sub !== undefined && <span className="absolute text-xs font-mono top-1/2 -translate-y-1/2" style={{ left: left + Math.max(width, 6) + 6, color: THEME.inkSoft }}>{sub}%</span>}
+        {sub !== undefined && <span className="absolute text-xs font-numeric top-1/2 -translate-y-1/2" style={{ left: left + Math.max(width, 6) + 6, color: THEME.inkSoft }}>{sub}%</span>}
       </div>
     </div>
   );
 
   return (
     <div>
-      <div className="bg-white rounded-lg border overflow-x-auto scrollbar-thin" style={{ borderColor: THEME.border }}>
+      <div className="bg-white rounded-2xl border shadow-sm overflow-x-auto scrollbar-thin" style={{ borderColor: THEME.border }}>
         <div className="relative" style={{ width: 200 + totalWidth }}>
           <div className="flex items-stretch sticky top-0 bg-white z-20" style={{ borderBottom: `1px solid ${THEME.border}` }}>
             <div className="sticky left-0 bg-white z-30 px-2 py-2 text-xs font-display uppercase tracking-wide" style={{ width: 200, color: THEME.inkSoft, borderRight: `1px solid ${THEME.border}` }}>Etapa / Tarefa</div>
@@ -1029,6 +1310,44 @@ function GanttChart({ project }) {
 /* ============================================================
    TIMELINE
 ============================================================ */
+/* ============================================================
+   MARCOS (milestones) do projeto, em ordem cronológica
+============================================================ */
+function MarcosTab({ project, teamMembers }) {
+  const marcos = getMarcos(project);
+  if (marcos.length === 0) return <EmptyState icon={Flag} text="Nenhuma tarefa marcada como marco neste projeto." />;
+  return (
+    <div className="relative pl-8">
+      <div className="absolute left-3 top-2 bottom-2 w-0.5" style={{ background: THEME.border }} />
+      <div className="space-y-5">
+        {marcos.map(({ tarefa, etapaNome }) => {
+          const resp = teamMembers.find((m) => m.id === tarefa.responsavelId);
+          const atrasado = isAtrasada(tarefa);
+          const color = atrasado ? THEME.danger : STATUS_COLOR[tarefa.status];
+          return (
+            <div key={tarefa.id} className="relative">
+              <div className="absolute -left-8 top-0 w-6 h-6 rounded-full flex items-center justify-center bg-white border-2" style={{ borderColor: color }}>
+                <Flag size={12} style={{ color }} />
+              </div>
+              <div className="bg-white rounded-2xl border shadow-sm p-3" style={{ borderColor: THEME.border }}>
+                <div className="flex items-center justify-between flex-wrap gap-2 mb-1">
+                  <h4 className="font-display font-semibold text-sm" style={{ color: THEME.primary }}>{tarefa.nome}</h4>
+                  <Selo color={color}>{atrasado ? 'Atrasado' : STATUS_LABEL[tarefa.status]}</Selo>
+                </div>
+                <p className="text-xs font-numeric mb-1" style={{ color: THEME.inkSoft }}>{fmtDateBR(tarefa.dataFim)} · {etapaNome}</p>
+                <div className="flex items-center gap-1.5 text-xs" style={{ color: THEME.inkSoft }}><Avatar name={resp?.nome} size={18} />{resp?.nome || '—'}</div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================
+   TIMELINE
+============================================================ */
 function TimelineTab({ project, teamMembers }) {
   if (project.etapas.length === 0) return <EmptyState icon={Calendar} text="Cadastre etapas para ver a timeline." />;
   const ordenadas = [...project.etapas].sort((a, b) => a.dataInicio.localeCompare(b.dataInicio));
@@ -1045,7 +1364,7 @@ function TimelineTab({ project, teamMembers }) {
               <div className="absolute -left-8 top-0 w-6 h-6 rounded-full flex items-center justify-center bg-white border-2" style={{ borderColor: color }}>
                 <Icon size={13} style={{ color }} className={e.status === 'em_andamento' ? 'pulse-dot' : ''} />
               </div>
-              <div className="bg-white rounded-lg border p-3" style={{ borderColor: THEME.border }}>
+              <div className="bg-white rounded-2xl border shadow-sm p-3" style={{ borderColor: THEME.border }}>
                 <div className="flex items-center justify-between flex-wrap gap-2 mb-1">
                   <h4 className="font-display font-semibold text-sm" style={{ color: THEME.primary }}>{e.nome}</h4>
                   <EtapaStatusSelo etapa={e} />
@@ -1090,16 +1409,18 @@ function TimelineTab({ project, teamMembers }) {
 /* ============================================================
    DETALHE DO PROJETO
 ============================================================ */
-function ProjectDetail({ project, onChanged, teamMembers, currentUser, onBack, onEdit, onDelete }) {
+function ProjectDetail({ project, onChanged, teamMembers, currentUser, tiposAtividade, empresas, setores, onBack, onEdit, onDelete }) {
   const [tab, setTab] = useState('visao');
   const lider = teamMembers.find((m) => m.id === project.liderId);
   const equipe = teamMembers.filter((m) => project.equipeIds.includes(m.id));
   const stakeholders = teamMembers.filter((m) => project.stakeholderIds.includes(m.id));
   const podeEditar = canEditStructure(project, currentUser);
+  const podeExcluir = canDeleteStructure(currentUser);
 
   const TABS = [
     { id: 'visao', label: 'Visão Geral' },
     { id: 'etapas', label: 'Etapas & Tarefas' },
+    { id: 'marcos', label: 'Marcos' },
     { id: 'orcamento', label: 'Orçamento' },
     { id: 'gantt', label: 'Gantt' },
     { id: 'timeline', label: 'Timeline' },
@@ -1111,15 +1432,16 @@ function ProjectDetail({ project, onChanged, teamMembers, currentUser, onBack, o
       <div className="flex items-start justify-between flex-wrap gap-3 mb-4">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-2xl leading-none">{project.emoji || '📁'}</span>
             <h2 className="font-display text-2xl font-semibold" style={{ color: THEME.primary }}>{project.nome}</h2>
             <ProjectStatusSelo project={project} />
           </div>
           <p className="text-sm mt-1" style={{ color: THEME.inkSoft }}>{project.descricao}</p>
         </div>
-        {isAdmin(currentUser) && (
+        {(podeEditar || podeExcluir) && (
           <div className="flex gap-2">
-            <button onClick={onEdit} className="px-3 py-2 rounded-md text-sm font-medium flex items-center gap-1.5 border" style={{ borderColor: THEME.border, color: THEME.ink }}><Pencil size={14} />Editar</button>
-            <button onClick={onDelete} className="px-3 py-2 rounded-md text-sm font-medium flex items-center gap-1.5 border" style={{ borderColor: THEME.border, color: THEME.danger }}><Trash2 size={14} />Excluir</button>
+            {podeEditar && <button onClick={onEdit} className="px-3 py-2 rounded-md text-sm font-medium flex items-center gap-1.5 border" style={{ borderColor: THEME.border, color: THEME.ink }}><Pencil size={14} />Editar</button>}
+            {podeExcluir && <button onClick={onDelete} className="px-3 py-2 rounded-md text-sm font-medium flex items-center gap-1.5 border" style={{ borderColor: THEME.border, color: THEME.danger }}><Trash2 size={14} />Excluir</button>}
           </div>
         )}
       </div>
@@ -1136,44 +1458,49 @@ function ProjectDetail({ project, onChanged, teamMembers, currentUser, onBack, o
       {tab === 'visao' && (
         <div className="grid md:grid-cols-3 gap-4">
           <div className="md:col-span-2 space-y-4">
-            <div className="bg-white rounded-lg border p-4" style={{ borderColor: THEME.border }}>
+            <div className="bg-white rounded-2xl border shadow-sm p-4" style={{ borderColor: THEME.border }}>
               <h3 className="font-display text-sm uppercase tracking-wide mb-3" style={{ color: THEME.inkSoft }}>Progresso geral</h3>
               <div className="flex items-center gap-4">
                 <span className="font-numeric text-3xl font-bold">{getProjectProgress(project)}%</span>
                 <div className="flex-1"><ProgressBar value={getProjectProgress(project)} color={progressColor(getProjectProgress(project))} /></div>
               </div>
-              <div className="grid grid-cols-3 gap-3 mt-4 text-sm">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-4 text-sm">
                 <div><p className="text-xs font-display uppercase" style={{ color: THEME.inkSoft }}>Início</p><p className="font-numeric">{fmtDateBR(project.dataInicio)}</p></div>
                 <div><p className="text-xs font-display uppercase" style={{ color: THEME.inkSoft }}>Previsão fim</p><p className="font-numeric">{fmtDateBR(project.dataPrevisaoFim)}</p></div>
-                <div><p className="text-xs font-display uppercase" style={{ color: THEME.inkSoft }}>Unidade</p><p>{project.unidade || '—'}</p></div>
+                <div><p className="text-xs font-display uppercase" style={{ color: THEME.inkSoft }}>Empresa</p><p>{empresas.find((e) => e.id === project.empresaId)?.nome || '—'}</p></div>
+                <div><p className="text-xs font-display uppercase" style={{ color: THEME.inkSoft }}>Setor</p><p>{setores.find((s) => s.id === project.setorId)?.nome || '—'}</p></div>
               </div>
             </div>
-            <div className="bg-white rounded-lg border p-4" style={{ borderColor: THEME.border }}>
+            <div className="bg-white rounded-2xl border shadow-sm p-4" style={{ borderColor: THEME.border }}>
               <h3 className="font-display text-sm uppercase tracking-wide mb-3" style={{ color: THEME.inkSoft }}>Orçamento</h3>
-              <div className="flex justify-between text-sm font-mono mb-1"><span>{fmtMoney(getRealizado(project))} realizado</span><span style={{ color: THEME.inkSoft }}>{fmtMoney(project.orcamentoPrevisto)} previsto</span></div>
+              <div className="flex justify-between text-sm font-numeric mb-1"><span>{fmtMoney(getRealizado(project))} realizado</span><span style={{ color: THEME.inkSoft }}>{fmtMoney(project.orcamentoPrevisto)} previsto</span></div>
               <ProgressBar value={project.orcamentoPrevisto ? (getRealizado(project) / project.orcamentoPrevisto) * 100 : 0} color={getRealizado(project) > project.orcamentoPrevisto ? THEME.danger : THEME.primary} />
             </div>
           </div>
-          <div className="bg-white rounded-lg border p-4 space-y-4" style={{ borderColor: THEME.border }}>
+          <div className="bg-white rounded-2xl border shadow-sm p-4 space-y-4" style={{ borderColor: THEME.border }}>
             <div>
               <h3 className="font-display text-xs uppercase tracking-wide mb-2" style={{ color: THEME.inkSoft }}>Líder do projeto</h3>
-              <p className="text-sm font-medium">{lider?.nome || '—'}</p>
-              <p className="text-xs" style={{ color: THEME.inkSoft }}>{lider?.cargo}</p>
+              <div className="flex items-center gap-2"><Avatar name={lider?.nome} size={28} /><div><p className="text-sm font-medium">{lider?.nome || '—'}</p><p className="text-xs" style={{ color: THEME.inkSoft }}>{lider?.cargo}</p></div></div>
             </div>
             <div className="ticket-divider" />
             <div>
               <h3 className="font-display text-xs uppercase tracking-wide mb-2" style={{ color: THEME.inkSoft }}>Equipe ({equipe.length})</h3>
-              {equipe.length === 0 ? <p className="text-xs" style={{ color: THEME.inkSoft }}>Nenhum membro alocado.</p> : equipe.map((m) => <p key={m.id} className="text-sm">{m.nome}</p>)}
+              {equipe.length === 0 ? <p className="text-xs" style={{ color: THEME.inkSoft }}>Nenhum membro alocado.</p> : (
+                <div className="space-y-1.5">{equipe.map((m) => <div key={m.id} className="flex items-center gap-2"><Avatar name={m.nome} size={22} /><span className="text-sm">{m.nome}</span></div>)}</div>
+              )}
             </div>
             <div className="ticket-divider" />
             <div>
               <h3 className="font-display text-xs uppercase tracking-wide mb-2" style={{ color: THEME.inkSoft }}>Stakeholders ({stakeholders.length})</h3>
-              {stakeholders.length === 0 ? <p className="text-xs" style={{ color: THEME.inkSoft }}>Nenhum stakeholder.</p> : stakeholders.map((m) => <p key={m.id} className="text-sm">{m.nome}</p>)}
+              {stakeholders.length === 0 ? <p className="text-xs" style={{ color: THEME.inkSoft }}>Nenhum stakeholder.</p> : (
+                <div className="space-y-1.5">{stakeholders.map((m) => <div key={m.id} className="flex items-center gap-2"><Avatar name={m.nome} size={22} /><span className="text-sm">{m.nome}</span></div>)}</div>
+              )}
             </div>
           </div>
         </div>
       )}
-      {tab === 'etapas' && <StagesTasksTab project={project} onChanged={onChanged} currentUser={currentUser} teamMembers={teamMembers} />}
+      {tab === 'etapas' && <StagesTasksTab project={project} onChanged={onChanged} currentUser={currentUser} teamMembers={teamMembers} tiposAtividade={tiposAtividade} />}
+      {tab === 'marcos' && <MarcosTab project={project} teamMembers={teamMembers} />}
       {tab === 'orcamento' && <BudgetTab project={project} onChanged={onChanged} currentUser={currentUser} />}
       {tab === 'gantt' && <GanttChart project={project} />}
       {tab === 'timeline' && <TimelineTab project={project} teamMembers={teamMembers} />}
@@ -1189,6 +1516,9 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState(null); // linha de "equipe" da pessoa logada
   const [teamMembers, setTeamMembers] = useState([]);
   const [projects, setProjects] = useState([]);
+  const [empresas, setEmpresas] = useState([]);
+  const [setores, setSetores] = useState([]);
+  const [tiposAtividade, setTiposAtividade] = useState([]);
   const [carregandoDados, setCarregandoDados] = useState(false);
   const [erroCarregamento, setErroCarregamento] = useState('');
 
@@ -1214,6 +1544,9 @@ export default function App() {
       setCurrentUser(perfil);
       setTeamMembers(dados.teamMembers);
       setProjects(dados.projects);
+      setEmpresas(dados.empresas);
+      setSetores(dados.setores);
+      setTiposAtividade(dados.tiposAtividade);
     } catch (err) {
       setErroCarregamento(err.message);
     }
@@ -1253,7 +1586,8 @@ export default function App() {
   const NAV = [
     { id: 'dashboard', label: 'Visão Geral', icon: LayoutDashboard },
     { id: 'projects', label: 'Projetos', icon: FolderKanban },
-    { id: 'teams', label: 'Equipes', icon: Users },
+    { id: 'minhas-tarefas', label: 'Minhas Tarefas', icon: ClipboardList },
+    { id: 'config', label: 'Configurações', icon: Settings },
   ];
 
   // --- Telas de carregamento / login ---
@@ -1285,8 +1619,6 @@ export default function App() {
     );
   }
 
-  const RoleIcon = PERFIL_ICON[currentUser.perfil] || Shield;
-
   return (
     <div className="font-body flex min-h-screen" style={{ background: THEME.bg, color: THEME.ink }}>
       <aside className="hidden md:flex flex-col w-56 shrink-0 border-r" style={{ borderColor: THEME.border, background: THEME.surface }}>
@@ -1306,7 +1638,11 @@ export default function App() {
             </button>
           ))}
         </nav>
-        <button onClick={sair} className="m-3 flex items-center gap-2 px-3 py-2 rounded-md text-xs font-medium" style={{ color: THEME.inkSoft }}>
+        <div className="px-4 pb-1 leading-tight">
+          <p className="text-[10px] tracking-wide" style={{ color: THEME.inkSoft, opacity: 0.65 }}>Inovação &amp; Projetos</p>
+          <p className="text-[10px] tracking-wide" style={{ color: THEME.inkSoft, opacity: 0.65 }}>Inteligência Empresarial</p>
+        </div>
+        <button onClick={sair} className="m-3 mt-1 flex items-center gap-2 px-3 py-2 rounded-md text-xs font-medium" style={{ color: THEME.inkSoft }}>
           <LogOut size={13} />Sair
         </button>
       </aside>
@@ -1326,7 +1662,7 @@ export default function App() {
           </div>
           <div className="flex items-center gap-2 ml-auto">
             <div className="crachá flex items-center gap-2 rounded-md pl-2 pr-3 py-1" style={{ background: '#FAF9F7' }}>
-              <RoleIcon size={14} style={{ color: THEME.primary }} />
+              <Avatar name={currentUser.nome} size={22} />
               <span className="text-xs font-medium" style={{ color: THEME.ink }}>{currentUser.nome} — {PERFIL_LABEL[currentUser.perfil]}</span>
             </div>
             <button onClick={sair} className="md:hidden p-2 rounded" style={{ color: THEME.inkSoft }}><LogOut size={16} /></button>
@@ -1335,14 +1671,20 @@ export default function App() {
 
         <main className="flex-1 p-4 md:p-6 overflow-y-auto">
           {page === 'dashboard' && <DashboardPage projects={projects} teamMembers={teamMembers} currentUser={currentUser} goToProject={goToProject} />}
-          {page === 'teams' && <TeamsPage teamMembers={teamMembers} onChanged={refreshAll} currentUser={currentUser} />}
+          {page === 'minhas-tarefas' && (
+            <MyTasksPage projects={projects} teamMembers={teamMembers} currentUser={currentUser} tiposAtividade={tiposAtividade} onChanged={refreshAll} goToProject={goToProject} />
+          )}
+          {page === 'config' && (
+            <ConfiguracoesPage teamMembers={teamMembers} onChanged={refreshAll} currentUser={currentUser} empresas={empresas} setores={setores} tiposAtividade={tiposAtividade} />
+          )}
           {page === 'projects' && (
-            <ProjectsListPage projects={projects} currentUser={currentUser} teamMembers={teamMembers}
+            <ProjectsListPage projects={projects} currentUser={currentUser} teamMembers={teamMembers} empresas={empresas}
               openProject={goToProject} openNewProject={() => { setEditingProject(null); setProjectFormOpen(true); }} />
           )}
           {page === 'projectDetail' && selectedProject && (
             <ProjectDetail
               project={selectedProject} onChanged={refreshAll} teamMembers={teamMembers} currentUser={currentUser}
+              tiposAtividade={tiposAtividade} empresas={empresas} setores={setores}
               onBack={() => { setPage('projects'); setSelectedProjectId(null); }}
               onEdit={() => { setEditingProject(selectedProject); setProjectFormOpen(true); }}
               onDelete={() => setConfirmDeleteProject(selectedProject)}
@@ -1352,7 +1694,7 @@ export default function App() {
       </div>
 
       {projectFormOpen && (
-        <ProjectForm initial={editingProject} teamMembers={teamMembers} onSave={saveProject} onClose={() => { setProjectFormOpen(false); setEditingProject(null); }} />
+        <ProjectForm initial={editingProject} teamMembers={teamMembers} empresas={empresas} setores={setores} onSave={saveProject} onClose={() => { setProjectFormOpen(false); setEditingProject(null); }} />
       )}
       {confirmDeleteProject && (
         <Modal title="Excluir projeto" onClose={() => setConfirmDeleteProject(null)}>

@@ -9,9 +9,17 @@ No SQL Editor do seu projeto Supabase, rode, **nesta ordem**:
 
 1. `schema_supabase.sql` (se ainda não rodou)
 2. `migracao_001_auth.sql`
+3. `migracao_002_config_e_permissoes.sql`
 
-A migração desacopla o cadastro de "Equipe" do login: você consegue cadastrar
-uma pessoa (nome/cargo/e-mail/perfil) sem que ela já tenha acesso ao sistema.
+A migração 001 desacopla o cadastro de "Equipe" do login: você consegue
+cadastrar uma pessoa (nome/cargo/e-mail/perfil) sem que ela já tenha acesso
+ao sistema.
+
+A migração 002 adiciona Empresas/Setores/Tipos de Atividade, novos campos
+em projetos e tarefas (emoji, marco, definida em reunião, descrição), troca
+o perfil de acesso para só admin/membro (líder, equipe e stakeholder agora
+são papéis por projeto, não mais globais), e restringe a exclusão de
+etapas/tarefas/projetos só para administradores.
 
 ### Como virar o primeiro administrador
 

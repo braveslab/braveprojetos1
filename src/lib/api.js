@@ -12,11 +12,17 @@ const mapEquipe = (row) => ({
   perfil: row.perfil,
 });
 
+const mapEmpresa = (row) => ({ id: row.id, nome: row.nome });
+const mapSetor = (row) => ({ id: row.id, nome: row.nome });
+const mapTipoAtividade = (row) => ({ id: row.id, nome: row.nome });
+
 const mapProjetoBase = (row) => ({
   id: row.id,
   nome: row.nome,
   descricao: row.descricao || '',
-  unidade: row.unidade || '',
+  empresaId: row.empresa_id,
+  setorId: row.setor_id,
+  emoji: row.emoji || '📁',
   liderId: row.lider_id,
   dataInicio: row.data_inicio,
   dataPrevisaoFim: row.data_previsao_fim,
@@ -35,11 +41,15 @@ const mapEtapaBase = (row) => ({
 const mapTarefaBase = (row) => ({
   id: row.id,
   nome: row.nome,
+  descricao: row.descricao || '',
   responsavelId: row.responsavel_id,
   dataInicio: row.data_inicio,
   dataFim: row.data_fim,
   status: row.status,
   progresso: row.progresso,
+  ehMarco: row.eh_marco,
+  definidaEmReuniao: row.definida_em_reuniao,
+  tipoAtividadeId: row.tipo_atividade_id,
 });
 
 const mapLancamento = (row) => ({
@@ -61,17 +71,22 @@ function falhaSe(error, contexto) {
    o restante do app já espera (projects[].etapas[].tarefas[]).
 ============================================================ */
 export async function fetchAll() {
-  const [equipeRes, projetosRes, equipeProjetoRes, stakeholdersRes, etapasRes, tarefasRes, depsRes, lancRes] =
-    await Promise.all([
-      supabase.from('equipe').select('*').order('nome'),
-      supabase.from('projetos').select('*').order('created_at'),
-      supabase.from('equipe_projeto').select('*'),
-      supabase.from('stakeholders_projeto').select('*'),
-      supabase.from('etapas').select('*').order('data_inicio'),
-      supabase.from('tarefas').select('*').order('data_inicio'),
-      supabase.from('tarefas_dependencias').select('*'),
-      supabase.from('lancamentos').select('*').order('data'),
-    ]);
+  const [
+    equipeRes, projetosRes, equipeProjetoRes, stakeholdersRes, etapasRes, tarefasRes, depsRes, lancRes,
+    empresasRes, setoresRes, tiposRes,
+  ] = await Promise.all([
+    supabase.from('equipe').select('*').order('nome'),
+    supabase.from('projetos').select('*').order('created_at'),
+    supabase.from('equipe_projeto').select('*'),
+    supabase.from('stakeholders_projeto').select('*'),
+    supabase.from('etapas').select('*').order('data_inicio'),
+    supabase.from('tarefas').select('*').order('data_inicio'),
+    supabase.from('tarefas_dependencias').select('*'),
+    supabase.from('lancamentos').select('*').order('data'),
+    supabase.from('empresas').select('*').order('nome'),
+    supabase.from('setores').select('*').order('nome'),
+    supabase.from('tipos_atividade').select('*').order('nome'),
+  ]);
 
   falhaSe(equipeRes.error, 'carregar equipe');
   falhaSe(projetosRes.error, 'carregar projetos');
@@ -81,8 +96,14 @@ export async function fetchAll() {
   falhaSe(tarefasRes.error, 'carregar tarefas');
   falhaSe(depsRes.error, 'carregar dependências de tarefas');
   falhaSe(lancRes.error, 'carregar lançamentos');
+  falhaSe(empresasRes.error, 'carregar empresas');
+  falhaSe(setoresRes.error, 'carregar setores');
+  falhaSe(tiposRes.error, 'carregar tipos de atividade');
 
   const teamMembers = equipeRes.data.map(mapEquipe);
+  const empresas = empresasRes.data.map(mapEmpresa);
+  const setores = setoresRes.data.map(mapSetor);
+  const tiposAtividade = tiposRes.data.map(mapTipoAtividade);
 
   // Agrupamentos auxiliares
   const equipeIdsPorProjeto = {};
@@ -124,7 +145,7 @@ export async function fetchAll() {
     lancamentos: lancamentosPorProjeto[r.id] || [],
   }));
 
-  return { teamMembers, projects };
+  return { teamMembers, projects, empresas, setores, tiposAtividade };
 }
 
 // Busca o registro de equipe correspondente ao usuário logado agora
@@ -168,13 +189,13 @@ async function reconciliarListaProjeto(tabela, coluna, projetoId, novosIds) {
 }
 
 export async function criarProjeto({
-  nome, descricao, unidade, liderId, dataInicio, dataPrevisaoFim, orcamentoPrevisto,
+  nome, descricao, empresaId, setorId, emoji, liderId, dataInicio, dataPrevisaoFim, orcamentoPrevisto,
   equipeIds = [], stakeholderIds = [], etapasIniciais = [],
 }) {
   const { data, error } = await supabase
     .from('projetos')
     .insert({
-      nome, descricao, unidade, lider_id: liderId,
+      nome, descricao, empresa_id: empresaId, setor_id: setorId, emoji, lider_id: liderId,
       data_inicio: dataInicio, data_previsao_fim: dataPrevisaoFim,
       orcamento_previsto: orcamentoPrevisto,
     })
@@ -196,12 +217,12 @@ export async function criarProjeto({
 }
 
 export async function atualizarProjeto(id, {
-  nome, descricao, unidade, liderId, dataInicio, dataPrevisaoFim, orcamentoPrevisto, equipeIds, stakeholderIds,
+  nome, descricao, empresaId, setorId, emoji, liderId, dataInicio, dataPrevisaoFim, orcamentoPrevisto, equipeIds, stakeholderIds,
 }) {
   const { error } = await supabase
     .from('projetos')
     .update({
-      nome, descricao, unidade, lider_id: liderId,
+      nome, descricao, empresa_id: empresaId, setor_id: setorId, emoji, lider_id: liderId,
       data_inicio: dataInicio, data_previsao_fim: dataPrevisaoFim,
       orcamento_previsto: orcamentoPrevisto,
     })
@@ -251,12 +272,15 @@ async function reconciliarDependencias(tarefaId, dependeDeIds) {
   falhaSe(insErr, 'atualizar dependências da tarefa (verifique se não há dependência circular)');
 }
 
-export async function criarTarefa(etapaId, { nome, responsavelId, dataInicio, dataFim, status, progresso, dependeDeIds }) {
+export async function criarTarefa(etapaId, {
+  nome, descricao, responsavelId, dataInicio, dataFim, status, progresso, dependeDeIds, ehMarco, definidaEmReuniao, tipoAtividadeId,
+}) {
   const { data, error } = await supabase
     .from('tarefas')
     .insert({
-      etapa_id: etapaId, nome, responsavel_id: responsavelId,
+      etapa_id: etapaId, nome, descricao, responsavel_id: responsavelId,
       data_inicio: dataInicio, data_fim: dataFim, status, progresso,
+      eh_marco: !!ehMarco, definida_em_reuniao: !!definidaEmReuniao, tipo_atividade_id: tipoAtividadeId || null,
     })
     .select()
     .single();
@@ -264,9 +288,12 @@ export async function criarTarefa(etapaId, { nome, responsavelId, dataInicio, da
   await reconciliarDependencias(data.id, dependeDeIds);
 }
 
-export async function atualizarTarefa(id, { nome, responsavelId, dataInicio, dataFim, status, progresso, dependeDeIds }) {
+export async function atualizarTarefa(id, {
+  nome, descricao, responsavelId, dataInicio, dataFim, status, progresso, dependeDeIds, ehMarco, definidaEmReuniao, tipoAtividadeId,
+}) {
   const { error } = await supabase.from('tarefas').update({
-    nome, responsavel_id: responsavelId, data_inicio: dataInicio, data_fim: dataFim, status, progresso,
+    nome, descricao, responsavel_id: responsavelId, data_inicio: dataInicio, data_fim: dataFim, status, progresso,
+    eh_marco: !!ehMarco, definida_em_reuniao: !!definidaEmReuniao, tipo_atividade_id: tipoAtividadeId || null,
   }).eq('id', id);
   falhaSe(error, 'atualizar tarefa');
   await reconciliarDependencias(id, dependeDeIds);
@@ -299,4 +326,35 @@ export async function criarLancamento(projetoId, { data, descricao, valor }) {
 export async function removerLancamento(id) {
   const { error } = await supabase.from('lancamentos').delete().eq('id', id);
   falhaSe(error, 'remover lançamento de custo');
+}
+
+/* ============================================================
+   CONFIGURAÇÕES — Empresas / Setores / Tipos de Atividade
+   (cadastro simples, só admin cria/edita/remove — ver RLS)
+============================================================ */
+export async function criarEmpresa(nome) {
+  const { error } = await supabase.from('empresas').insert({ nome });
+  falhaSe(error, 'criar empresa');
+}
+export async function removerEmpresa(id) {
+  const { error } = await supabase.from('empresas').delete().eq('id', id);
+  falhaSe(error, 'remover empresa');
+}
+
+export async function criarSetor(nome) {
+  const { error } = await supabase.from('setores').insert({ nome });
+  falhaSe(error, 'criar setor');
+}
+export async function removerSetor(id) {
+  const { error } = await supabase.from('setores').delete().eq('id', id);
+  falhaSe(error, 'remover setor');
+}
+
+export async function criarTipoAtividade(nome) {
+  const { error } = await supabase.from('tipos_atividade').insert({ nome });
+  falhaSe(error, 'criar tipo de atividade');
+}
+export async function removerTipoAtividade(id) {
+  const { error } = await supabase.from('tipos_atividade').delete().eq('id', id);
+  falhaSe(error, 'remover tipo de atividade');
 }
