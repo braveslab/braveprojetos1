@@ -10,6 +10,7 @@ No SQL Editor do seu projeto Supabase, rode, **nesta ordem**:
 1. `schema_supabase.sql` (se ainda não rodou)
 2. `migracao_001_auth.sql`
 3. `migracao_002_config_e_permissoes.sql`
+4. `migracao_003_envolvidos_e_arquivo.sql`
 
 A migração 001 desacopla o cadastro de "Equipe" do login: você consegue
 cadastrar uma pessoa (nome/cargo/e-mail/perfil) sem que ela já tenha acesso

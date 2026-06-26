@@ -50,6 +50,7 @@ const mapTarefaBase = (row) => ({
   ehMarco: row.eh_marco,
   definidaEmReuniao: row.definida_em_reuniao,
   tipoAtividadeId: row.tipo_atividade_id,
+  linkArquivo: row.link_arquivo || '',
 });
 
 const mapLancamento = (row) => ({
@@ -73,7 +74,7 @@ function falhaSe(error, contexto) {
 export async function fetchAll() {
   const [
     equipeRes, projetosRes, equipeProjetoRes, stakeholdersRes, etapasRes, tarefasRes, depsRes, lancRes,
-    empresasRes, setoresRes, tiposRes,
+    empresasRes, setoresRes, tiposRes, envolvidosRes,
   ] = await Promise.all([
     supabase.from('equipe').select('*').order('nome'),
     supabase.from('projetos').select('*').order('created_at'),
@@ -86,6 +87,7 @@ export async function fetchAll() {
     supabase.from('empresas').select('*').order('nome'),
     supabase.from('setores').select('*').order('nome'),
     supabase.from('tipos_atividade').select('*').order('nome'),
+    supabase.from('tarefas_envolvidos').select('*'),
   ]);
 
   falhaSe(equipeRes.error, 'carregar equipe');
@@ -99,6 +101,7 @@ export async function fetchAll() {
   falhaSe(empresasRes.error, 'carregar empresas');
   falhaSe(setoresRes.error, 'carregar setores');
   falhaSe(tiposRes.error, 'carregar tipos de atividade');
+  falhaSe(envolvidosRes.error, 'carregar envolvidos das tarefas');
 
   const teamMembers = equipeRes.data.map(mapEquipe);
   const empresas = empresasRes.data.map(mapEmpresa);
@@ -118,11 +121,16 @@ export async function fetchAll() {
   depsRes.data.forEach((r) => {
     (depsPorTarefa[r.tarefa_id] ||= []).push(r.depende_de_id);
   });
+  const envolvidosPorTarefa = {};
+  envolvidosRes.data.forEach((r) => {
+    (envolvidosPorTarefa[r.tarefa_id] ||= []).push(r.membro_id);
+  });
   const tarefasPorEtapa = {};
   tarefasRes.data.forEach((r) => {
     (tarefasPorEtapa[r.etapa_id] ||= []).push({
       ...mapTarefaBase(r),
       dependeDeIds: depsPorTarefa[r.id] || [],
+      envolvidosIds: envolvidosPorTarefa[r.id] || [],
     });
   });
   const etapasPorProjeto = {};
@@ -261,7 +269,7 @@ export async function removerEtapa(id) {
 }
 
 /* ============================================================
-   TAREFAS (+ dependências)
+   TAREFAS (+ dependências + envolvidos)
 ============================================================ */
 async function reconciliarDependencias(tarefaId, dependeDeIds) {
   const { error: delErr } = await supabase.from('tarefas_dependencias').delete().eq('tarefa_id', tarefaId);
@@ -272,8 +280,18 @@ async function reconciliarDependencias(tarefaId, dependeDeIds) {
   falhaSe(insErr, 'atualizar dependências da tarefa (verifique se não há dependência circular)');
 }
 
+async function reconciliarEnvolvidos(tarefaId, envolvidosIds) {
+  const { error: delErr } = await supabase.from('tarefas_envolvidos').delete().eq('tarefa_id', tarefaId);
+  falhaSe(delErr, 'atualizar envolvidos da tarefa');
+  if (!envolvidosIds || envolvidosIds.length === 0) return;
+  const linhas = envolvidosIds.map((membroId) => ({ tarefa_id: tarefaId, membro_id: membroId }));
+  const { error: insErr } = await supabase.from('tarefas_envolvidos').insert(linhas);
+  falhaSe(insErr, 'atualizar envolvidos da tarefa');
+}
+
 export async function criarTarefa(etapaId, {
-  nome, descricao, responsavelId, dataInicio, dataFim, status, progresso, dependeDeIds, ehMarco, definidaEmReuniao, tipoAtividadeId,
+  nome, descricao, responsavelId, dataInicio, dataFim, status, progresso, dependeDeIds, envolvidosIds,
+  ehMarco, definidaEmReuniao, tipoAtividadeId, linkArquivo,
 }) {
   const { data, error } = await supabase
     .from('tarefas')
@@ -281,22 +299,27 @@ export async function criarTarefa(etapaId, {
       etapa_id: etapaId, nome, descricao, responsavel_id: responsavelId,
       data_inicio: dataInicio, data_fim: dataFim, status, progresso,
       eh_marco: !!ehMarco, definida_em_reuniao: !!definidaEmReuniao, tipo_atividade_id: tipoAtividadeId || null,
+      link_arquivo: linkArquivo || '',
     })
     .select()
     .single();
   falhaSe(error, 'criar tarefa');
   await reconciliarDependencias(data.id, dependeDeIds);
+  await reconciliarEnvolvidos(data.id, envolvidosIds);
 }
 
 export async function atualizarTarefa(id, {
-  nome, descricao, responsavelId, dataInicio, dataFim, status, progresso, dependeDeIds, ehMarco, definidaEmReuniao, tipoAtividadeId,
+  nome, descricao, responsavelId, dataInicio, dataFim, status, progresso, dependeDeIds, envolvidosIds,
+  ehMarco, definidaEmReuniao, tipoAtividadeId, linkArquivo,
 }) {
   const { error } = await supabase.from('tarefas').update({
     nome, descricao, responsavel_id: responsavelId, data_inicio: dataInicio, data_fim: dataFim, status, progresso,
     eh_marco: !!ehMarco, definida_em_reuniao: !!definidaEmReuniao, tipo_atividade_id: tipoAtividadeId || null,
+    link_arquivo: linkArquivo || '',
   }).eq('id', id);
   falhaSe(error, 'atualizar tarefa');
   await reconciliarDependencias(id, dependeDeIds);
+  await reconciliarEnvolvidos(id, envolvidosIds);
 }
 
 export async function removerTarefa(id) {

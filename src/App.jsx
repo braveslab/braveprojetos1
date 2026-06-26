@@ -4,7 +4,7 @@ import {
   AlertTriangle, Clock, ChevronDown, ChevronRight, ChevronLeft, Plus, X, Pencil, Trash2,
   TrendingUp, TrendingDown, ListChecks, Search, Mail, Briefcase, Shield, Eye, ArrowRight,
   Wallet, Building2, Filter, Save, AlertCircle, BadgeCheck, RefreshCw, Link2, LogOut,
-  Flag, Settings, ClipboardList
+  Flag, Settings, ClipboardList, Paperclip
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -37,6 +37,23 @@ const fmtDateBR = (s) => (s ? toDate(s).toLocaleDateString('pt-BR') : '—');
 const fmtMonthBR = (d) => d.toLocaleDateString('pt-BR', { month: 'short', year: '2-digit' });
 const fmtMoney = (v) => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
+
+// Guarda o estado num key do localStorage, pra não perder o que a pessoa
+// estava fazendo (página, projeto aberto, aba, filtros) ao navegar ou recarregar.
+function usePersistedState(key, defaultValue) {
+  const [state, setState] = useState(() => {
+    try {
+      const saved = localStorage.getItem(key);
+      return saved !== null ? JSON.parse(saved) : defaultValue;
+    } catch {
+      return defaultValue;
+    }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(key, JSON.stringify(state)); } catch { /* ignora se o storage estiver indisponível */ }
+  }, [key, state]);
+  return [state, setState];
+}
 
 const STATUS_LABEL = { nao_iniciada: 'Não iniciada', em_andamento: 'Em andamento', concluida: 'Concluída' };
 const STATUS_COLOR = { nao_iniciada: THEME.inkSoft, em_andamento: THEME.accent, concluida: THEME.success };
@@ -90,7 +107,10 @@ function dependenciasPendentes(tarefa, project) {
 }
 // --- Marcos (milestones): todas as tarefas marcadas como marco, em todos os projetos visíveis ---
 function getMarcos(project) {
-  return getAllTarefas(project).filter(({ tarefa }) => tarefa.ehMarco).sort((a, b) => a.tarefa.dataFim.localeCompare(b.tarefa.dataFim));
+  // Mais antigo no topo, mais novo abaixo (ordem cronológica crescente pela data de fim).
+  return getAllTarefas(project).filter(({ tarefa }) => tarefa.ehMarco).sort((a, b) =>
+    a.tarefa.dataFim.localeCompare(b.tarefa.dataFim) || a.tarefa.dataInicio.localeCompare(b.tarefa.dataInicio) || a.tarefa.nome.localeCompare(b.tarefa.nome)
+  );
 }
 
 function isAdmin(u) { return u && u.perfil === 'admin'; }
@@ -375,7 +395,7 @@ function SimpleListManager({ icon: Icon, items, onCreate, onRemove, currentUser,
 }
 
 function ConfiguracoesPage({ teamMembers, onChanged, currentUser, empresas, setores, tiposAtividade }) {
-  const [tab, setTab] = useState('usuarios');
+  const [tab, setTab] = usePersistedState('brave_config_tab', 'usuarios');
   const TABS = [
     { id: 'usuarios', label: 'Usuários', icon: Users },
     { id: 'empresas', label: 'Empresas', icon: Building2 },
@@ -555,7 +575,7 @@ function DashboardPage({ projects, teamMembers, currentUser, goToProject }) {
    LISTA DE PROJETOS
 ============================================================ */
 function ProjectsListPage({ projects, currentUser, teamMembers, empresas, openProject, openNewProject }) {
-  const [filterStatus, setFilterStatus] = useState('todos');
+  const [filterStatus, setFilterStatus] = usePersistedState('brave_projects_filtro', 'todos');
   const visible = projects.filter((p) => canViewProject(p, currentUser));
   const filtered = filterStatus === 'todos' ? visible : visible.filter((p) => getProjectStatus(p) === filterStatus);
   const liderNome = (id) => teamMembers.find((m) => m.id === id)?.nome || '—';
@@ -620,13 +640,15 @@ function ProjectsListPage({ projects, currentUser, teamMembers, empresas, openPr
    do usuário logado, em todos os projetos que ele vê.
 ============================================================ */
 function MyTasksPage({ projects, teamMembers, currentUser, tiposAtividade, onChanged, goToProject }) {
-  const [filtro, setFiltro] = useState('pendentes');
+  const [filtro, setFiltro] = usePersistedState('brave_minhas_tarefas_filtro', 'pendentes');
   const [detalhe, setDetalhe] = useState(null);
 
   const minhas = [];
   projects.filter((p) => canViewProject(p, currentUser)).forEach((p) => {
     p.etapas.forEach((e) => e.tarefas.forEach((t) => {
-      if (t.responsavelId === currentUser.id) minhas.push({ tarefa: t, projeto: p, etapaNome: e.nome });
+      const souResponsavel = t.responsavelId === currentUser.id;
+      const souEnvolvido = (t.envolvidosIds || []).includes(currentUser.id);
+      if (souResponsavel || souEnvolvido) minhas.push({ tarefa: t, projeto: p, etapaNome: e.nome, papel: souResponsavel ? 'Responsável' : 'Envolvido' });
     }));
   });
   minhas.sort((a, b) => a.tarefa.dataFim.localeCompare(b.tarefa.dataFim));
@@ -655,26 +677,36 @@ function MyTasksPage({ projects, teamMembers, currentUser, tiposAtividade, onCha
       </div>
       {visiveis.length === 0 ? <EmptyState icon={ClipboardList} text="Nenhuma tarefa por aqui." /> : (
         <div className="bg-white rounded-2xl border shadow-sm divide-y" style={{ borderColor: THEME.border }}>
-          {visiveis.map(({ tarefa: t, projeto, etapaNome }) => (
+          {visiveis.map(({ tarefa: t, projeto, etapaNome, papel }) => (
             <div key={t.id} className="flex items-center gap-3 px-4 py-3 flex-wrap">
               <div className="flex-1 min-w-[180px]">
                 <div className="flex items-center gap-1.5">
                   {t.ehMarco && <Flag size={12} style={{ color: THEME.accent }} />}
                   <span className="text-sm font-medium">{t.nome}</span>
+                  <Selo color={papel === 'Responsável' ? THEME.accent : THEME.inkSoft}>{papel}</Selo>
                   <button onClick={() => setDetalhe({ tarefa: t, projeto })} className="p-0.5 rounded hover:bg-gray-100"><Eye size={12} style={{ color: THEME.inkSoft }} /></button>
                 </div>
                 <button onClick={() => goToProject(projeto.id)} className="text-xs hover:underline" style={{ color: THEME.inkSoft }}>{projeto.emoji || '📁'} {projeto.nome} · {etapaNome}</button>
               </div>
               <span className="text-xs font-numeric w-24 shrink-0" style={{ color: isAtrasada(t) ? THEME.danger : THEME.inkSoft }}>{fmtDateBR(t.dataFim)}</span>
-              <select className="text-xs rounded border px-1 py-0.5 shrink-0" style={{ borderColor: THEME.border }} value={t.status} onChange={(e) => quickUpdate(t, { status: e.target.value })}>
-                {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </select>
-              <select className="text-xs rounded border px-1.5 py-0.5 font-numeric w-20 shrink-0" style={{ borderColor: THEME.border }}
-                value={PROGRESSO_PRESETS.includes(t.progresso) ? t.progresso : ''}
-                onChange={(e) => quickUpdate(t, { progresso: Number(e.target.value) })}>
-                {!PROGRESSO_PRESETS.includes(t.progresso) && <option value="">{t.progresso}%</option>}
-                {PROGRESSO_PRESETS.map((p) => <option key={p} value={p}>{p}%</option>)}
-              </select>
+              {canEditTask(t, projeto, currentUser) ? (
+                <>
+                  <select className="text-xs rounded border px-1 py-0.5 shrink-0" style={{ borderColor: THEME.border }} value={t.status} onChange={(e) => quickUpdate(t, { status: e.target.value })}>
+                    {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                  </select>
+                  <select className="text-xs rounded border px-1.5 py-0.5 font-numeric w-20 shrink-0" style={{ borderColor: THEME.border }}
+                    value={PROGRESSO_PRESETS.includes(t.progresso) ? t.progresso : ''}
+                    onChange={(e) => quickUpdate(t, { progresso: Number(e.target.value) })}>
+                    {!PROGRESSO_PRESETS.includes(t.progresso) && <option value="">{t.progresso}%</option>}
+                    {PROGRESSO_PRESETS.map((p) => <option key={p} value={p}>{p}%</option>)}
+                  </select>
+                </>
+              ) : (
+                <>
+                  <Selo color={isAtrasada(t) ? THEME.danger : STATUS_COLOR[t.status]}>{isAtrasada(t) ? 'Atrasada' : STATUS_LABEL[t.status]}</Selo>
+                  <span className="text-xs font-numeric w-10 text-right shrink-0">{t.progresso}%</span>
+                </>
+              )}
             </div>
           ))}
         </div>
@@ -839,12 +871,14 @@ function EtapaForm({ initial, onSave, onClose }) {
 
 function TarefaForm({ initial, equipe, allTarefas, tiposAtividade, onSave, onClose }) {
   const [form, setForm] = useState(
-    initial ? { ...initial, dependeDeIds: initial.dependeDeIds || [] }
+    initial ? { ...initial, dependeDeIds: initial.dependeDeIds || [], envolvidosIds: initial.envolvidosIds || [] }
             : { nome: '', descricao: '', responsavelId: equipe[0]?.id || '', dataInicio: todayStr(), dataFim: todayStr(),
-                status: 'nao_iniciada', progresso: 0, dependeDeIds: [], ehMarco: false, definidaEmReuniao: false, tipoAtividadeId: '' }
+                status: 'nao_iniciada', progresso: 0, dependeDeIds: [], envolvidosIds: [], ehMarco: false, definidaEmReuniao: false,
+                tipoAtividadeId: '', linkArquivo: '' }
   );
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const toggleDep = (id) => setForm((f) => ({ ...f, dependeDeIds: f.dependeDeIds.includes(id) ? f.dependeDeIds.filter((x) => x !== id) : [...f.dependeDeIds, id] }));
+  const toggleEnvolvido = (id) => setForm((f) => ({ ...f, envolvidosIds: f.envolvidosIds.includes(id) ? f.envolvidosIds.filter((x) => x !== id) : [...f.envolvidosIds, id] }));
 
   const gruposPredecessoras = {};
   (allTarefas || []).forEach(({ etapaNome, tarefa }) => { (gruposPredecessoras[etapaNome] ||= []).push(tarefa); });
@@ -865,6 +899,21 @@ function TarefaForm({ initial, equipe, allTarefas, tiposAtividade, onSave, onClo
             <option value="">Selecione...</option>
             {(tiposAtividade || []).map((t) => <option key={t.id} value={t.id}>{t.nome}</option>)}
           </select>
+        </Field>
+      </div>
+
+      <div className="grid md:grid-cols-2 gap-x-3">
+        <Field label="Envolvidos" hint="Além do responsável, quem mais participa desta tarefa.">
+          <div className="border rounded-md max-h-28 overflow-y-auto scrollbar-thin p-2" style={{ borderColor: THEME.border }}>
+            {equipe.filter((m) => m.id !== form.responsavelId).map((m) => (
+              <label key={m.id} className="flex items-center gap-2 text-sm py-0.5">
+                <input type="checkbox" checked={form.envolvidosIds.includes(m.id)} onChange={() => toggleEnvolvido(m.id)} />{m.nome}
+              </label>
+            ))}
+          </div>
+        </Field>
+        <Field label="Link de arquivo" hint="Cole o link de um documento, planilha, drive etc.">
+          <input className={inputCls} style={inputStyle} value={form.linkArquivo || ''} onChange={(e) => set('linkArquivo', e.target.value)} placeholder="https://..." />
         </Field>
       </div>
 
@@ -925,6 +974,7 @@ function TarefaDetalheModal({ tarefa, project, teamMembers, tiposAtividade, onCl
   const resp = teamMembers.find((m) => m.id === tarefa.responsavelId);
   const tipo = (tiposAtividade || []).find((t) => t.id === tarefa.tipoAtividadeId);
   const deps = (tarefa.dependeDeIds || []).map((id) => getTarefaById(project, id)).filter(Boolean);
+  const envolvidos = (tarefa.envolvidosIds || []).map((id) => teamMembers.find((m) => m.id === id)).filter(Boolean);
   return (
     <Modal title="Detalhes da tarefa" onClose={onClose}>
       <h3 className="font-display font-semibold text-base mb-1" style={{ color: THEME.primary }}>{tarefa.nome}</h3>
@@ -940,6 +990,22 @@ function TarefaDetalheModal({ tarefa, project, teamMembers, tiposAtividade, onCl
         <div><p className="text-xs font-display uppercase" style={{ color: THEME.inkSoft }}>Período</p><p className="font-numeric mt-1">{fmtDateBR(tarefa.dataInicio)} → {fmtDateBR(tarefa.dataFim)}</p></div>
         <div><p className="text-xs font-display uppercase" style={{ color: THEME.inkSoft }}>Progresso</p><p className="font-numeric mt-1">{tarefa.progresso}%</p></div>
       </div>
+      <div className="mb-3">
+        <p className="text-xs font-display uppercase mb-1" style={{ color: THEME.inkSoft }}>Envolvidos</p>
+        {envolvidos.length === 0 ? <p className="text-sm" style={{ color: THEME.inkSoft }}>Nenhum.</p> : (
+          <div className="flex flex-wrap gap-2">
+            {envolvidos.map((m) => <span key={m.id} className="flex items-center gap-1.5 text-sm"><Avatar name={m.nome} size={20} />{m.nome}</span>)}
+          </div>
+        )}
+      </div>
+      {tarefa.linkArquivo && (
+        <div className="mb-3">
+          <p className="text-xs font-display uppercase mb-1" style={{ color: THEME.inkSoft }}>Arquivo</p>
+          <a href={tarefa.linkArquivo} target="_blank" rel="noreferrer" className="text-sm flex items-center gap-1.5 hover:underline" style={{ color: THEME.accent }}>
+            <Paperclip size={13} />{tarefa.linkArquivo}
+          </a>
+        </div>
+      )}
       <div>
         <p className="text-xs font-display uppercase mb-1" style={{ color: THEME.inkSoft }}>Predecessoras</p>
         {deps.length === 0 ? <p className="text-sm" style={{ color: THEME.inkSoft }}>Nenhuma.</p> : (
@@ -960,6 +1026,15 @@ function TarefaDetalheModal({ tarefa, project, teamMembers, tiposAtividade, onCl
   );
 }
 
+const ETAPA_FILTROS = [
+  ['todas', 'Todas'], ['nao_iniciada', 'Não iniciada'], ['em_andamento', 'Em andamento'], ['concluida', 'Concluída'], ['atrasada', 'Atrasada'],
+];
+function tarefaCombinaComFiltro(t, filtro) {
+  if (filtro === 'todas') return true;
+  if (filtro === 'atrasada') return isAtrasada(t);
+  return t.status === filtro && !isAtrasada(t);
+}
+
 function StagesTasksTab({ project, onChanged, currentUser, teamMembers, tiposAtividade }) {
   const podeEditarEstrutura = canEditStructure(project, currentUser);
   const podeExcluir = canDeleteStructure(currentUser);
@@ -967,6 +1042,7 @@ function StagesTasksTab({ project, onChanged, currentUser, teamMembers, tiposAti
   const [tarefaCtx, setTarefaCtx] = useState(null);
   const [detalheTarefa, setDetalheTarefa] = useState(null);
   const [confirmDel, setConfirmDel] = useState(null);
+  const [filtroStatus, setFiltroStatus] = usePersistedState('brave_etapas_filtro', 'todas');
   const equipeDoProjeto = teamMembers.filter((m) => project.equipeIds.includes(m.id) || m.id === project.liderId);
 
   const saveEtapa = async (etapa) => {
@@ -1004,14 +1080,29 @@ function StagesTasksTab({ project, onChanged, currentUser, teamMembers, tiposAti
 
   return (
     <div>
-      {podeEditarEstrutura && (
-        <button onClick={() => setEtapaForm({ mode: 'new' })} className="mb-4 px-3 py-2 rounded-md text-sm font-medium text-white flex items-center gap-1.5" style={{ background: THEME.accent }}>
-          <Plus size={15} />Nova etapa
-        </button>
-      )}
+      <div className="flex items-center justify-between flex-wrap gap-3 mb-4">
+        {podeEditarEstrutura ? (
+          <button onClick={() => setEtapaForm({ mode: 'new' })} className="px-3 py-2 rounded-md text-sm font-medium text-white flex items-center gap-1.5" style={{ background: THEME.accent }}>
+            <Plus size={15} />Nova etapa
+          </button>
+        ) : <span />}
+        <div className="flex items-center gap-2 flex-wrap">
+          <Filter size={14} style={{ color: THEME.inkSoft }} />
+          {ETAPA_FILTROS.map(([id, label]) => (
+            <button key={id} onClick={() => setFiltroStatus(id)}
+              className="px-3 py-1 rounded-full text-xs font-medium font-display uppercase tracking-wide"
+              style={{ background: filtroStatus === id ? THEME.primary : '#fff', color: filtroStatus === id ? '#fff' : THEME.inkSoft, border: `1px solid ${THEME.border}` }}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
       {project.etapas.length === 0 ? <EmptyState icon={ListChecks} text="Nenhuma etapa cadastrada ainda." /> : (
         <div className="space-y-4">
-          {project.etapas.map((etapa) => (
+          {project.etapas.map((etapa) => {
+            const tarefasNumeradas = etapa.tarefas.map((t, idx) => ({ t, numero: idx + 1 }));
+            const visiveis = tarefasNumeradas.filter(({ t }) => tarefaCombinaComFiltro(t, filtroStatus));
+            return (
             <div key={etapa.id} className="bg-white rounded-2xl border shadow-sm" style={{ borderColor: THEME.border }}>
               <div className="flex items-center justify-between p-3 border-b" style={{ borderColor: THEME.border }}>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -1028,16 +1119,19 @@ function StagesTasksTab({ project, onChanged, currentUser, teamMembers, tiposAti
               <div className="p-3">
                 {etapa.tarefas.length === 0 ? (
                   <p className="text-xs py-2" style={{ color: THEME.inkSoft }}>Sem tarefas nesta etapa.</p>
+                ) : visiveis.length === 0 ? (
+                  <p className="text-xs py-2" style={{ color: THEME.inkSoft }}>Nenhuma tarefa com este status nesta etapa.</p>
                 ) : (
                   <table className="w-full text-sm">
-                    <thead><tr className="text-left">{['Tarefa', 'Responsável', 'Prazo', 'Status', 'Progresso', ''].map((h) => <th key={h} className="py-1 font-display text-xs uppercase tracking-wide" style={{ color: THEME.inkSoft }}>{h}</th>)}</tr></thead>
+                    <thead><tr className="text-left">{['#', 'Tarefa', 'Responsável', 'Prazo', 'Status', 'Progresso', ''].map((h) => <th key={h} className="py-1 font-display text-xs uppercase tracking-wide" style={{ color: THEME.inkSoft }}>{h}</th>)}</tr></thead>
                     <tbody>
-                      {etapa.tarefas.map((t) => {
+                      {visiveis.map(({ t, numero }) => {
                         const podeFull = isAdmin(currentUser) || isLiderOf(project, currentUser);
                         const podeRapido = canEditTask(t, project, currentUser);
                         const resp = teamMembers.find((m) => m.id === t.responsavelId);
                         return (
                           <tr key={t.id} className="border-t" style={{ borderColor: THEME.border }}>
+                            <td className="py-2 pr-2 font-numeric text-xs" style={{ color: THEME.inkSoft }}>{numero}</td>
                             <td className="py-2 pr-2">
                               <div className="flex items-center gap-1.5">
                                 {t.ehMarco && <span title="Marco do projeto"><Flag size={12} style={{ color: THEME.accent }} /></span>}
@@ -1051,6 +1145,16 @@ function StagesTasksTab({ project, onChanged, currentUser, teamMembers, tiposAti
                                   <span title={`Aguardando conclusão de: ${dependenciasPendentes(t, project).map((d) => d.nome).join(', ')}`}>
                                     <AlertTriangle size={12} style={{ color: THEME.warning }} />
                                   </span>
+                                )}
+                                {(t.envolvidosIds && t.envolvidosIds.length > 0) && (
+                                  <span title={`Envolvidos: ${t.envolvidosIds.map((id) => teamMembers.find((m) => m.id === id)?.nome).filter(Boolean).join(', ')}`}>
+                                    <Users size={12} style={{ color: THEME.inkSoft }} />
+                                  </span>
+                                )}
+                                {t.linkArquivo && (
+                                  <a href={t.linkArquivo} target="_blank" rel="noreferrer" title="Abrir arquivo" onClick={(e) => e.stopPropagation()}>
+                                    <Paperclip size={12} style={{ color: THEME.inkSoft }} />
+                                  </a>
                                 )}
                                 <button onClick={() => setDetalheTarefa(t)} title="Ver detalhes" className="p-0.5 rounded hover:bg-gray-100">
                                   <Eye size={12} style={{ color: THEME.inkSoft }} />
@@ -1095,7 +1199,8 @@ function StagesTasksTab({ project, onChanged, currentUser, teamMembers, tiposAti
                 )}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -1410,7 +1515,7 @@ function TimelineTab({ project, teamMembers }) {
    DETALHE DO PROJETO
 ============================================================ */
 function ProjectDetail({ project, onChanged, teamMembers, currentUser, tiposAtividade, empresas, setores, onBack, onEdit, onDelete }) {
-  const [tab, setTab] = useState('visao');
+  const [tab, setTab] = usePersistedState('brave_project_tab_' + project.id, 'visao');
   const lider = teamMembers.find((m) => m.id === project.liderId);
   const equipe = teamMembers.filter((m) => project.equipeIds.includes(m.id));
   const stakeholders = teamMembers.filter((m) => project.stakeholderIds.includes(m.id));
@@ -1522,8 +1627,8 @@ export default function App() {
   const [carregandoDados, setCarregandoDados] = useState(false);
   const [erroCarregamento, setErroCarregamento] = useState('');
 
-  const [page, setPage] = useState('dashboard');
-  const [selectedProjectId, setSelectedProjectId] = useState(null);
+  const [page, setPage] = usePersistedState('brave_page', 'dashboard');
+  const [selectedProjectId, setSelectedProjectId] = usePersistedState('brave_selected_project', null);
   const [projectFormOpen, setProjectFormOpen] = useState(false);
   const [editingProject, setEditingProject] = useState(null);
   const [confirmDeleteProject, setConfirmDeleteProject] = useState(null);
@@ -1560,6 +1665,15 @@ export default function App() {
   }, [session]);
 
   const selectedProject = projects.find((p) => p.id === selectedProjectId);
+
+  // Rede de segurança: se a navegação salva apontar pra um projeto que não existe
+  // mais (ou que a pessoa não pode mais ver), volta pra lista em vez de tela em branco.
+  useEffect(() => {
+    if (carregandoDados || !currentUser) return;
+    if (page === 'projectDetail' && (!selectedProjectId || !selectedProject)) {
+      setPage('projects'); setSelectedProjectId(null);
+    }
+  }, [carregandoDados, currentUser, page, selectedProjectId, selectedProject]);
 
   const goToProject = (id) => { setSelectedProjectId(id); setPage('projectDetail'); };
 
