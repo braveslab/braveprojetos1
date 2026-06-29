@@ -225,11 +225,14 @@ function EmptyState({ icon: Icon, text }) {
 function TeamMemberForm({ initial, onSave, onClose }) {
   const [form, setForm] = useState(initial || { nome: '', cargo: '', email: '', perfil: 'membro' });
   const [error, setError] = useState('');
+  const [salvando, setSalvando] = useState(false);
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
-  const submit = () => {
+  const submit = async () => {
+    if (salvando) return;
     if (!form.nome.trim() || !form.cargo.trim() || !form.email.trim()) { setError('Preencha nome, cargo e e-mail.'); return; }
     if (!/^\S+@\S+\.\S+$/.test(form.email)) { setError('Informe um e-mail válido.'); return; }
-    onSave({ ...form });
+    setSalvando(true);
+    try { await onSave({ ...form }); } finally { setSalvando(false); }
   };
   return (
     <Modal title={initial ? 'Editar pessoa' : 'Nova pessoa'} onClose={onClose}>
@@ -246,7 +249,7 @@ function TeamMemberForm({ initial, onSave, onClose }) {
       {error && <p className="text-sm mb-3 flex items-center gap-1" style={{ color: THEME.danger }}><AlertCircle size={14} />{error}</p>}
       <div className="flex justify-end gap-2 mt-2">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-md font-medium" style={{ color: THEME.inkSoft }}>Cancelar</button>
-        <button onClick={submit} className="px-4 py-2 text-sm rounded-md font-medium text-white flex items-center gap-1.5" style={{ background: THEME.primary }}><Save size={14} />Salvar</button>
+        <button onClick={submit} disabled={salvando} className="px-4 py-2 text-sm rounded-md font-medium text-white flex items-center gap-1.5 disabled:opacity-60" style={{ background: THEME.primary }}><Save size={14} />{salvando ? 'Salvando...' : 'Salvar'}</button>
       </div>
     </Modal>
   );
@@ -728,35 +731,41 @@ function ProjectForm({ initial, teamMembers, empresas, setores, onSave, onClose 
     usarTemplate: true,
   });
   const [error, setError] = useState('');
+  const [salvando, setSalvando] = useState(false);
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const toggleIn = (k, id) => setForm((f) => ({ ...f, [k]: f[k].includes(id) ? f[k].filter((x) => x !== id) : [...f[k], id] }));
 
-  const submit = () => {
+  const submit = async () => {
+    if (salvando) return;
     if (!form.nome.trim() || !form.dataInicio || !form.dataPrevisaoFim || !form.liderId) { setError('Preencha nome, líder e datas do projeto.'); return; }
     if (toDate(form.dataPrevisaoFim) < toDate(form.dataInicio)) { setError('A data prevista de finalização não pode ser anterior ao início.'); return; }
+
+    let payload;
     if (initial) {
-      onSave({ ...initial, ...form, orcamentoPrevisto: Number(form.orcamentoPrevisto) || 0 });
-      return;
+      payload = { ...initial, ...form, orcamentoPrevisto: Number(form.orcamentoPrevisto) || 0 };
+    } else {
+      let etapasIniciais = [];
+      if (form.usarTemplate) {
+        const total = diffDays(form.dataInicio, form.dataPrevisaoFim) || 5;
+        const passo = Math.max(1, Math.floor(total / 5));
+        let cursor = form.dataInicio;
+        etapasIniciais = PMBOK_TEMPLATE.map((nome, i) => {
+          const inicio = cursor;
+          const fimDate = new Date(toDate(inicio).getTime() + passo * 86400000);
+          const fim = i === 4 ? form.dataPrevisaoFim : fimDate.toISOString().slice(0, 10);
+          cursor = fim;
+          return { nome, dataInicio: inicio, dataFim: fim, status: 'nao_iniciada' };
+        });
+      }
+      payload = {
+        nome: form.nome, descricao: form.descricao, empresaId: form.empresaId || null, setorId: form.setorId || null, emoji: form.emoji,
+        liderId: form.liderId, equipeIds: form.equipeIds, stakeholderIds: form.stakeholderIds,
+        dataInicio: form.dataInicio, dataPrevisaoFim: form.dataPrevisaoFim,
+        orcamentoPrevisto: Number(form.orcamentoPrevisto) || 0, etapasIniciais,
+      };
     }
-    let etapasIniciais = [];
-    if (form.usarTemplate) {
-      const total = diffDays(form.dataInicio, form.dataPrevisaoFim) || 5;
-      const passo = Math.max(1, Math.floor(total / 5));
-      let cursor = form.dataInicio;
-      etapasIniciais = PMBOK_TEMPLATE.map((nome, i) => {
-        const inicio = cursor;
-        const fimDate = new Date(toDate(inicio).getTime() + passo * 86400000);
-        const fim = i === 4 ? form.dataPrevisaoFim : fimDate.toISOString().slice(0, 10);
-        cursor = fim;
-        return { nome, dataInicio: inicio, dataFim: fim, status: 'nao_iniciada' };
-      });
-    }
-    onSave({
-      nome: form.nome, descricao: form.descricao, empresaId: form.empresaId || null, setorId: form.setorId || null, emoji: form.emoji,
-      liderId: form.liderId, equipeIds: form.equipeIds, stakeholderIds: form.stakeholderIds,
-      dataInicio: form.dataInicio, dataPrevisaoFim: form.dataPrevisaoFim,
-      orcamentoPrevisto: Number(form.orcamentoPrevisto) || 0, etapasIniciais,
-    });
+    setSalvando(true);
+    try { await onSave(payload); } finally { setSalvando(false); }
   };
 
   return (
@@ -837,7 +846,7 @@ function ProjectForm({ initial, teamMembers, empresas, setores, onSave, onClose 
       {error && <p className="text-sm mb-3 flex items-center gap-1" style={{ color: THEME.danger }}><AlertCircle size={14} />{error}</p>}
       <div className="flex justify-end gap-2 mt-2">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-md font-medium" style={{ color: THEME.inkSoft }}>Cancelar</button>
-        <button onClick={submit} className="px-4 py-2 text-sm rounded-md font-medium text-white flex items-center gap-1.5" style={{ background: THEME.primary }}><Save size={14} />Salvar projeto</button>
+        <button onClick={submit} disabled={salvando} className="px-4 py-2 text-sm rounded-md font-medium text-white flex items-center gap-1.5 disabled:opacity-60" style={{ background: THEME.primary }}><Save size={14} />{salvando ? 'Salvando...' : 'Salvar projeto'}</button>
       </div>
     </Modal>
   );
@@ -849,12 +858,15 @@ function ProjectForm({ initial, teamMembers, empresas, setores, onSave, onClose 
 function EtapaForm({ initial, onSave, onClose }) {
   const [form, setForm] = useState(initial || { nome: '', dataInicio: todayStr(), dataFim: todayStr(), status: 'nao_iniciada' });
   const [error, setError] = useState('');
+  const [salvando, setSalvando] = useState(false);
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
-  const submit = () => {
+  const submit = async () => {
+    if (salvando) return;
     if (!form.nome.trim()) { setError('Preencha o nome da etapa.'); return; }
     if (!form.dataInicio || !form.dataFim) { setError('Preencha as duas datas (início e fim).'); return; }
     if (toDate(form.dataFim) < toDate(form.dataInicio)) { setError('A data de fim não pode ser anterior à data de início.'); return; }
-    onSave({ ...form });
+    setSalvando(true);
+    try { await onSave({ ...form }); } finally { setSalvando(false); }
   };
   return (
     <Modal title={initial ? 'Editar etapa' : 'Nova etapa'} onClose={onClose}>
@@ -871,7 +883,7 @@ function EtapaForm({ initial, onSave, onClose }) {
       {error && <p className="text-sm mb-3 flex items-center gap-1" style={{ color: THEME.danger }}><AlertCircle size={14} />{error}</p>}
       <div className="flex justify-end gap-2 mt-2">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-md font-medium" style={{ color: THEME.inkSoft }}>Cancelar</button>
-        <button onClick={submit} className="px-4 py-2 text-sm rounded-md font-medium text-white" style={{ background: THEME.primary }}>Salvar</button>
+        <button onClick={submit} disabled={salvando} className="px-4 py-2 text-sm rounded-md font-medium text-white disabled:opacity-60" style={{ background: THEME.primary }}>{salvando ? 'Salvando...' : 'Salvar'}</button>
       </div>
     </Modal>
   );
@@ -888,12 +900,15 @@ function TarefaForm({ initial, equipe, allTarefas, tiposAtividade, onSave, onClo
   const toggleDep = (id) => setForm((f) => ({ ...f, dependeDeIds: f.dependeDeIds.includes(id) ? f.dependeDeIds.filter((x) => x !== id) : [...f.dependeDeIds, id] }));
   const toggleEnvolvido = (id) => setForm((f) => ({ ...f, envolvidosIds: f.envolvidosIds.includes(id) ? f.envolvidosIds.filter((x) => x !== id) : [...f.envolvidosIds, id] }));
   const [error, setError] = useState('');
-  const submit = () => {
+  const [salvando, setSalvando] = useState(false);
+  const submit = async () => {
+    if (salvando) return;
     if (!form.nome.trim()) { setError('Preencha a descrição da tarefa.'); return; }
     if (!form.responsavelId) { setError('Selecione um responsável.'); return; }
     if (!form.dataInicio || !form.dataFim) { setError('Preencha as duas datas (início e fim).'); return; }
     if (toDate(form.dataFim) < toDate(form.dataInicio)) { setError('A data de fim não pode ser anterior à data de início.'); return; }
-    onSave({ ...form });
+    setSalvando(true);
+    try { await onSave({ ...form }); } finally { setSalvando(false); }
   };
 
   const gruposPredecessoras = {};
@@ -981,7 +996,7 @@ function TarefaForm({ initial, equipe, allTarefas, tiposAtividade, onSave, onClo
       {error && <p className="text-sm mb-3 flex items-center gap-1" style={{ color: THEME.danger }}><AlertCircle size={14} />{error}</p>}
       <div className="flex justify-end gap-2 mt-2">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-md font-medium" style={{ color: THEME.inkSoft }}>Cancelar</button>
-        <button onClick={submit} className="px-4 py-2 text-sm rounded-md font-medium text-white" style={{ background: THEME.primary }}>Salvar</button>
+        <button onClick={submit} disabled={salvando} className="px-4 py-2 text-sm rounded-md font-medium text-white disabled:opacity-60" style={{ background: THEME.primary }}>{salvando ? 'Salvando...' : 'Salvar'}</button>
       </div>
     </Modal>
   );
@@ -1255,7 +1270,15 @@ function StagesTasksTab({ project, onChanged, currentUser, teamMembers, tiposAti
 ============================================================ */
 function LancamentoForm({ onSave, onClose }) {
   const [form, setForm] = useState({ data: todayStr(), descricao: '', valor: '' });
+  const [error, setError] = useState('');
+  const [salvando, setSalvando] = useState(false);
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const submit = async () => {
+    if (salvando) return;
+    if (!form.descricao.trim() || !form.data || !form.valor) { setError('Preencha descrição, data e valor.'); return; }
+    setSalvando(true);
+    try { await onSave({ ...form, valor: Number(form.valor) }); } finally { setSalvando(false); }
+  };
   return (
     <Modal title="Novo lançamento de custo" onClose={onClose}>
       <Field label="Descrição" required><input className={inputCls} style={inputStyle} value={form.descricao} onChange={(e) => set('descricao', e.target.value)} /></Field>
@@ -1263,9 +1286,10 @@ function LancamentoForm({ onSave, onClose }) {
         <Field label="Data" required><input type="date" className={inputCls} style={inputStyle} value={form.data} onChange={(e) => set('data', e.target.value)} /></Field>
         <Field label="Valor (R$)" required><input type="number" min="0" step="0.01" className={inputCls} style={inputStyle} value={form.valor} onChange={(e) => set('valor', e.target.value)} /></Field>
       </div>
+      {error && <p className="text-sm mb-3 flex items-center gap-1" style={{ color: THEME.danger }}><AlertCircle size={14} />{error}</p>}
       <div className="flex justify-end gap-2 mt-2">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-md font-medium" style={{ color: THEME.inkSoft }}>Cancelar</button>
-        <button onClick={() => form.descricao.trim() && form.valor && onSave({ ...form, valor: Number(form.valor) })} className="px-4 py-2 text-sm rounded-md font-medium text-white" style={{ background: THEME.primary }}>Salvar</button>
+        <button onClick={submit} disabled={salvando} className="px-4 py-2 text-sm rounded-md font-medium text-white disabled:opacity-60" style={{ background: THEME.primary }}>{salvando ? 'Salvando...' : 'Salvar'}</button>
       </div>
     </Modal>
   );
