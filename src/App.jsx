@@ -848,7 +848,14 @@ function ProjectForm({ initial, teamMembers, empresas, setores, onSave, onClose 
 ============================================================ */
 function EtapaForm({ initial, onSave, onClose }) {
   const [form, setForm] = useState(initial || { nome: '', dataInicio: todayStr(), dataFim: todayStr(), status: 'nao_iniciada' });
+  const [error, setError] = useState('');
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const submit = () => {
+    if (!form.nome.trim()) { setError('Preencha o nome da etapa.'); return; }
+    if (!form.dataInicio || !form.dataFim) { setError('Preencha as duas datas (início e fim).'); return; }
+    if (toDate(form.dataFim) < toDate(form.dataInicio)) { setError('A data de fim não pode ser anterior à data de início.'); return; }
+    onSave({ ...form });
+  };
   return (
     <Modal title={initial ? 'Editar etapa' : 'Nova etapa'} onClose={onClose}>
       <Field label="Nome da etapa" required><input className={inputCls} style={inputStyle} value={form.nome} onChange={(e) => set('nome', e.target.value)} /></Field>
@@ -861,9 +868,10 @@ function EtapaForm({ initial, onSave, onClose }) {
           {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
       </Field>
+      {error && <p className="text-sm mb-3 flex items-center gap-1" style={{ color: THEME.danger }}><AlertCircle size={14} />{error}</p>}
       <div className="flex justify-end gap-2 mt-2">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-md font-medium" style={{ color: THEME.inkSoft }}>Cancelar</button>
-        <button onClick={() => form.nome.trim() && onSave({ ...form })} className="px-4 py-2 text-sm rounded-md font-medium text-white" style={{ background: THEME.primary }}>Salvar</button>
+        <button onClick={submit} className="px-4 py-2 text-sm rounded-md font-medium text-white" style={{ background: THEME.primary }}>Salvar</button>
       </div>
     </Modal>
   );
@@ -879,6 +887,14 @@ function TarefaForm({ initial, equipe, allTarefas, tiposAtividade, onSave, onClo
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const toggleDep = (id) => setForm((f) => ({ ...f, dependeDeIds: f.dependeDeIds.includes(id) ? f.dependeDeIds.filter((x) => x !== id) : [...f.dependeDeIds, id] }));
   const toggleEnvolvido = (id) => setForm((f) => ({ ...f, envolvidosIds: f.envolvidosIds.includes(id) ? f.envolvidosIds.filter((x) => x !== id) : [...f.envolvidosIds, id] }));
+  const [error, setError] = useState('');
+  const submit = () => {
+    if (!form.nome.trim()) { setError('Preencha a descrição da tarefa.'); return; }
+    if (!form.responsavelId) { setError('Selecione um responsável.'); return; }
+    if (!form.dataInicio || !form.dataFim) { setError('Preencha as duas datas (início e fim).'); return; }
+    if (toDate(form.dataFim) < toDate(form.dataInicio)) { setError('A data de fim não pode ser anterior à data de início.'); return; }
+    onSave({ ...form });
+  };
 
   const gruposPredecessoras = {};
   (allTarefas || []).forEach(({ etapaNome, tarefa }) => { (gruposPredecessoras[etapaNome] ||= []).push(tarefa); });
@@ -962,9 +978,10 @@ function TarefaForm({ initial, equipe, allTarefas, tiposAtividade, onSave, onClo
         </div>
       </Field>
 
+      {error && <p className="text-sm mb-3 flex items-center gap-1" style={{ color: THEME.danger }}><AlertCircle size={14} />{error}</p>}
       <div className="flex justify-end gap-2 mt-2">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-md font-medium" style={{ color: THEME.inkSoft }}>Cancelar</button>
-        <button onClick={() => form.nome.trim() && onSave({ ...form })} className="px-4 py-2 text-sm rounded-md font-medium text-white" style={{ background: THEME.primary }}>Salvar</button>
+        <button onClick={submit} className="px-4 py-2 text-sm rounded-md font-medium text-white" style={{ background: THEME.primary }}>Salvar</button>
       </div>
     </Modal>
   );

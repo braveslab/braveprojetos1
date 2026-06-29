@@ -249,7 +249,14 @@ export async function removerProjeto(id) {
 /* ============================================================
    ETAPAS
 ============================================================ */
+function exigirDatas(dataInicio, dataFim) {
+  if (!dataInicio || !dataFim) {
+    throw new Error('Preencha as duas datas (início e fim) antes de salvar.');
+  }
+}
+
 export async function criarEtapa(projetoId, { nome, dataInicio, dataFim, status }) {
+  exigirDatas(dataInicio, dataFim);
   const { error } = await supabase.from('etapas').insert({
     projeto_id: projetoId, nome, data_inicio: dataInicio, data_fim: dataFim, status,
   });
@@ -257,6 +264,7 @@ export async function criarEtapa(projetoId, { nome, dataInicio, dataFim, status 
 }
 
 export async function atualizarEtapa(id, { nome, dataInicio, dataFim, status }) {
+  exigirDatas(dataInicio, dataFim);
   const { error } = await supabase.from('etapas').update({
     nome, data_inicio: dataInicio, data_fim: dataFim, status,
   }).eq('id', id);
@@ -293,6 +301,7 @@ export async function criarTarefa(etapaId, {
   nome, descricao, responsavelId, dataInicio, dataFim, status, progresso, dependeDeIds, envolvidosIds,
   ehMarco, definidaEmReuniao, tipoAtividadeId, linkArquivo,
 }) {
+  exigirDatas(dataInicio, dataFim);
   const { data, error } = await supabase
     .from('tarefas')
     .insert({
@@ -312,6 +321,7 @@ export async function atualizarTarefa(id, {
   nome, descricao, responsavelId, dataInicio, dataFim, status, progresso, dependeDeIds, envolvidosIds,
   ehMarco, definidaEmReuniao, tipoAtividadeId, linkArquivo,
 }) {
+  exigirDatas(dataInicio, dataFim);
   const { error } = await supabase.from('tarefas').update({
     nome, descricao, responsavel_id: responsavelId, data_inicio: dataInicio, data_fim: dataFim, status, progresso,
     eh_marco: !!ehMarco, definida_em_reuniao: !!definidaEmReuniao, tipo_atividade_id: tipoAtividadeId || null,
